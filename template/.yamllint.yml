@@ -1,0 +1,32 @@
+extends: default
+
+ignore: |
+  .copier-answers*.yml
+  .direnv/
+  _build/
+  blib/
+  cover_db/
+  local/
+  nytprof/
+  result/
+  result-*/
+
+rules:
+  braces:
+    max-spaces-inside: 1
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  document-start: disable
+  line-length:
+    max: 140
+    allow-non-breakable-words: true
+    allow-non-breakable-inline-mappings: true
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+  truthy:
+    allowed-values:
+      - "true"
+      - "false"
+    check-keys: false

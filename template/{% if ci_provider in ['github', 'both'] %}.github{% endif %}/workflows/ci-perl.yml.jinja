@@ -1,0 +1,48 @@
+name: Perl CI
+
+on:
+  pull_request: {}
+  push:
+    branches:
+      - "{{ default_branch }}"
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: {% raw %}${{ github.workflow }}-${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static Analysis, POD, Author Tests, and Policy
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lint-perl.yml
+
+  unit:
+    name: Unit and Property Tests
+    needs:
+      - lint
+    permissions:
+      contents: read
+    uses: ./.github/workflows/unit-perl.yml
+
+  security:
+    name: SAST, CPAN Audit, OPA Policy, SBOM, and CVE Scan
+    needs:
+      - lint
+    permissions:
+      contents: read
+      security-events: write  # Upload Trivy SARIF report
+    uses: ./.github/workflows/security-perl.yml
+
+  deep:
+    name: Deep Devel::Cover Thresholds and Minimum Perl Version
+    needs:
+      - unit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deep-perl.yml

@@ -1,0 +1,60 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use Test2::V0;
+
+use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+my $SEED   = $ENV{PERL_PBT_SEED} // 20_260_401;
+my $TRIALS = 200;
+
+srand $SEED;
+note("Deterministic property test seed: $SEED");
+
+sub random_int ( $min, $max ) {
+    return $min + int rand( $max - $min + 1 );
+}
+
+subtest 'clamp_score satisfies bounds, idempotence, and monotonicity' => sub {
+    for my $trial ( 1 .. $TRIALS ) {
+        my $lo    = random_int( -500,   500 );
+        my $hi    = random_int( $lo,    $lo + 500 );
+        my $val_x = random_int( -1000,  1000 );
+        my $val_y = random_int( $val_x, 1000 );
+
+        my $clamped_x = clamp_score( $val_x, $lo, $hi );
+        my $clamped_y = clamp_score( $val_y, $lo, $hi );
+
+        ok( $clamped_x >= $lo && $clamped_x <= $hi,
+            "trial $trial: clamped value stays within [$lo, $hi]" );
+        is( clamp_score( $clamped_x, $lo, $hi ),
+            $clamped_x, "trial $trial: clamp_score is idempotent" );
+        ok( $clamped_x <= $clamped_y,
+            "trial $trial: clamp_score preserves order ($val_x <= $val_y)" );
+    }
+};
+
+subtest 'normalize_port round-trips valid ports and rejects out-of-range integers' => sub {
+    for my $trial ( 1 .. $TRIALS ) {
+        my $valid = random_int( 1, 65_535 );
+        is( normalize_port("$valid"),
+            $valid, "trial $trial: valid port $valid round-trips from string" );
+
+        my $invalid = $trial % 2 == 0 ? random_int( 65_536, 130_000 ) : -random_int( 0, 5000 );
+        ok( dies { normalize_port($invalid) }, "trial $trial: out-of-range port $invalid dies" );
+    }
+};
+
+subtest 'format_greeting is invariant to surrounding ASCII whitespace' => sub {
+    my @tokens = qw(Ada Grace Larry Wall Perl Nix);
+    for my $trial ( 1 .. $TRIALS ) {
+        my $base   = $tokens[ random_int( 0, $#tokens ) ] . $trial;
+        my $prefix = q{ } x random_int( 0, 4 );
+        my $suffix = "\t" x random_int( 0, 3 );
+        is( format_greeting( $prefix . $base . $suffix ),
+            format_greeting($base), "trial $trial: whitespace padding does not change greeting" );
+    }
+};
+
+done_testing;

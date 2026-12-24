@@ -1,0 +1,106 @@
+_subdirectory: template
+_templates_suffix: .jinja
+_answers_file: .copier-answers.perl.yml
+
+project_type:
+  type: str
+  choices:
+    - distribution
+    - script
+  default: distribution
+  help: Perl project layout (distribution or script)
+
+project_name:
+  type: str
+  help: Project name (lowercase, digits, hyphen, or underscore; matches template-base)
+  validator: "{% if not (project_name | regex_search('^[a-z][a-z0-9_-]*$')) %}Use only [a-z0-9_-] starting with a letter.{% endif %}"
+
+module_name:
+  type: str
+  default: "App::{{ project_name | replace('-', ' ') | replace('_', ' ') | title | replace(' ', '') }}"
+  help: Primary Perl namespace under lib/ (for example Demo::Core)
+  validator: "{% if not (module_name | regex_search('^[A-Z][A-Za-z0-9_]*(::[A-Z][A-Za-z0-9_]*)*$')) %}Use valid Perl package segments like Demo::Core.{% endif %}"
+
+module_path:
+  type: str
+  when: false
+  default: "{{ module_name | replace('::', '/') }}"
+
+project_description:
+  type: str
+  default: Strict modern Perl project
+  help: Short project description (META.json, README.md, flake.nix)
+
+author:
+  type: str
+  default: Pythonpoison48
+  help: Author or maintainer name
+
+license:
+  type: str
+  default: MIT
+  help: SPDX license identifier
+
+default_branch:
+  type: str
+  default: main
+  help: Default Git branch for CI rules
+
+min_perl_version:
+  type: str
+  choices:
+    - "v5.40"
+    - "v5.42"
+  default: "v5.40"
+  help: Minimum Perl language baseline pragma (use v5.40; or use v5.42;)
+
+min_coverage_stmt:
+  type: int
+  default: 85
+  help: Minimum required Devel::Cover statement coverage percentage (0-100)
+  validator: "{% if min_coverage_stmt < 0 or min_coverage_stmt > 100 %}min_coverage_stmt must be between 0 and 100.{% endif %}"
+
+min_coverage_branch:
+  type: int
+  default: 70
+  help: Minimum required Devel::Cover branch coverage percentage (0-100)
+  validator: "{% if min_coverage_branch < 0 or min_coverage_branch > 100 %}min_coverage_branch must be between 0 and 100.{% endif %}"
+
+include_starter_code:
+  type: bool
+  default: true
+  help: Generate starter lib/, script/, and t/ files (set false when overlaying a child framework template)
+
+ci_provider:
+  type: str
+  choices:
+    - both
+    - github
+    - gitlab
+    - none
+  default: both
+  help: CI/CD platform configuration to generate
+
+binary_cache:
+  type: str
+  choices:
+    - cachix
+    - attic
+    - harmonia
+    - niks3
+    - none
+  default: cachix
+  help: External Nix binary cache configured in CI
+
+_message_after_copy: |
+  Strict Perl {{ min_perl_version }} harness ({{ project_type }}, {{ module_name }}) initialized for {{ project_name }}.
+  Next steps:
+    1. If not already applied, overlay template-base first with:
+         lint_command="./scripts/verify-perl.sh --lint"
+         test_command="./scripts/verify-perl.sh --unit"
+    2. Initialize Git and generate flake.lock:
+         git init && git add . && nix flake update
+    3. Install Git hooks:
+         nix develop --command lefthook install
+    4. Run all quality gates:
+         nix develop --command ./scripts/verify-perl.sh --all

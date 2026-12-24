@@ -1,0 +1,38 @@
+{
+  "abstract": "{{ project_description }}",
+  "author": [
+    "{{ author }}"
+  ],
+  "dynamic_config": 0,
+  "generated_by": "template-perl",
+  "license": [
+    "{% if license == 'MIT' %}mit{% elif license == 'Apache-2.0' %}apache_2_0{% elif license == 'Artistic-2.0' %}artistic_2{% elif license == 'BSD-3-Clause' %}bsd{% else %}open_source{% endif %}"
+  ],
+  "meta-spec": {
+    "url": "http://search.cpan.org/perldoc?CPAN::Meta::Spec",
+    "version": "2"
+  },
+  "name": "{{ module_name | replace('::', '-') }}",
+  "prereqs": {
+    "configure": {
+      "requires": {
+        "Module::Build::Tiny": "0.047"
+      }
+    },
+    "runtime": {
+      "requires": {
+        "Type::Tiny": "2.004000",
+        "perl": "{% if min_perl_version == 'v5.42' %}5.042000{% else %}5.040000{% endif %}"
+      }
+    },
+    "test": {
+      "requires": {
+        "Test2::Harness": "1.000161",
+        "Test2::V0": "0.000156"
+      }
+    }
+  },
+  "release_status": "stable",
+  "version": "0.1.0",
+  "x_spdx_license": "{{ license }}"
+}

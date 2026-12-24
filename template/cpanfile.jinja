@@ -1,0 +1,29 @@
+# Declare minimum Perl runtime version.
+requires 'perl', '{% if min_perl_version == "v5.42" %}5.042000{% else %}5.040000{% endif %}';
+
+# Declare runtime dependencies here.
+requires 'Type::Tiny', '2.004000';
+{%- if project_type == 'distribution' %}
+
+on 'configure' => sub {
+    requires 'Module::Build::Tiny', '0.047';
+};
+{%- endif %}
+
+on 'test' => sub {
+    requires 'Test2::V0',      '0.000156';
+    requires 'Test2::Harness', '1.000161';
+};
+
+on 'develop' => sub {
+    requires 'CPAN::Audit',             '20230826.001';
+    requires 'Devel::Cover',            '1.44';
+    requires 'Perl::Critic',            '1.150';
+    requires 'Perl::Critic::Community', '1.0.4';
+    requires 'Perl::Critic::Pulp',      '99';
+    requires 'Perl::MinimumVersion',    '1.40';
+    requires 'Perl::Tidy',              '20250105';
+    requires 'Test::Pod',               '1.52';
+    requires 'Test::Pod::Coverage',     '1.10';
+    requires 'Test::Vars',              '0.015';
+};

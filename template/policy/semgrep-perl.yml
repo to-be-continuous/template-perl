@@ -1,0 +1,114 @@
+rules:
+  - id: perl-no-string-eval
+    languages: [generic]
+    severity: ERROR
+    message: Do not use string eval; use native Perl try/catch blocks instead.
+    pattern-regex: '\beval\s*(?:\(\s*)?(?:"|qq\b|\$[A-Za-z_])'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"
+
+  - id: perl-no-two-arg-open
+    languages: [generic]
+    severity: ERROR
+    message: Do not use two-argument open(); use lexical three-argument open my $fh, $mode, $path.
+    pattern-regex: '\bopen\s*\(?\s*(?:my\s+\$[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9_]+)\s*,\s*(?:"[^"]*"|''[^'']*''|\$[A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*(?:;|or\b|\|\|)'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"
+
+  - id: perl-no-backticks
+    languages: [generic]
+    severity: ERROR
+    message: Do not use backticks or qx{} shell execution; use list-form system() or IPC::Open3.
+    pattern-regex: '(?:`[^`]+`|\bqx\s*[(\[{/|!])'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"
+
+  - id: perl-no-taint-runtime
+    languages: [generic]
+    severity: ERROR
+    message: Taint::Runtime is abandoned and broken on Perl 5.40+; use native perl -T when taint mode is needed.
+    pattern-regex: '(?:^|;)\s*(?:use|require)\s+Taint::Runtime\b'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"
+
+  - id: perl-no-disable-strict-warnings
+    languages: [generic]
+    severity: ERROR
+    message: Do not disable strict or warnings globally with no strict or no warnings.
+    pattern-regex: '(?:^|;)\s*no\s+(?:strict|warnings)\b'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"
+
+  - id: perl-no-single-string-system
+    languages: [generic]
+    severity: ERROR
+    message: Do not pass interpolated strings to system(); pass an explicit argument list instead.
+    pattern-regex: '\bsystem\s*\(\s*"[^"]*\$[A-Za-z_]'
+    paths:
+      include:
+        - "*.pm"
+        - "*.pl"
+        - "*.t"
+        - "Build.PL"
+      exclude:
+        - ".direnv/"
+        - "cover_db/"
+        - "local/"
+        - "blib/"
+        - "_build/"
+        - "policy/"

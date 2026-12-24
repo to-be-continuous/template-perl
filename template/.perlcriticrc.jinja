@@ -1,0 +1,98 @@
+# Set base severity to harsh (3) for high signal on modern Perl {{ min_perl_version }}+ code.
+severity = 3
+verbose  = %f:%l:%c: [%p] %m (severity %s)\n
+theme    = (core || community || pulp || security || bugs || maintenance)
+
+# Enforce critical CERT Perl security rules at maximum severity (5).
+[BuiltinFunctions::ProhibitStringyEval]
+severity = 5
+
+[InputOutput::ProhibitTwoArgOpen]
+severity = 5
+
+[InputOutput::ProhibitBacktickOperators]
+severity = 5
+
+[TestingAndDebugging::ProhibitNoStrict]
+severity = 5
+
+[TestingAndDebugging::ProhibitNoWarnings]
+severity = 5
+
+[InputOutput::RequireCheckedSyscalls]
+functions = :builtins
+exclude_functions = print say
+severity = 4
+
+# Enforce modern Perl::Critic::Community rules.
+[Community::StrictWarnings]
+severity = 5
+# Child framework templates append importers here (for example: Mojo::Base Dancer2 Moo Moose).
+extra_importers = Test2::V0 Object::Pad
+
+[Community::BarewordFilehandles]
+severity = 5
+
+[Community::IndirectObjectNotation]
+severity = 5
+
+[Community::Prototypes]
+severity = 5
+
+[Community::DeprecatedFeatures]
+severity = 5
+
+[Community::DiscouragedModules]
+severity = 4
+
+[Community::Each]
+severity = 4
+
+[Community::ConditionalDeclarations]
+severity = 5
+
+# Enforce high-value Perl::Critic::Pulp checks.
+[ValuesAndExpressions::ProhibitDuplicateHashKeys]
+severity = 5
+
+[ValuesAndExpressions::ProhibitUnknownBackslash]
+severity = 4
+
+[ValuesAndExpressions::UnexpandedSpecialLiteral]
+severity = 4
+
+# Enforce cyclomatic complexity limits.
+[Subroutines::ProhibitExcessComplexity]
+max_mccabe = 15
+severity = 4
+
+[Modules::ProhibitExcessMainComplexity]
+max_mccabe = 25
+severity = 3
+
+# Disable legacy PBP or PPI rules that conflict with native Perl {{ min_perl_version }}+ syntax.
+# Native subroutine signatures replace manual @_ unpacking.
+[-Subroutines::RequireArgUnpacking]
+
+# Core ProhibitSubroutinePrototypes misidentifies Perl 5.40+ signatures; Community::Prototypes handles real prototypes.
+[-Subroutines::ProhibitSubroutinePrototypes]
+
+# Allow modern version pragmas such as use {{ min_perl_version }};.
+[-ValuesAndExpressions::ProhibitVersionStrings]
+
+# Perl 5.38+ module_true removes the technical need for a trailing 1; statement.
+[-Modules::RequireEndWithOne]
+
+# Native Perl 5.40+ try/catch triggers false positives in this legacy rule.
+[-Subroutines::RequireFinalReturn]
+
+# Perl::MinimumVersion is enforced explicitly in the --deep gate.
+[-Compatibility::PerlMinimumVersionAndWhy]
+
+# Recognize modern test and OO importers alongside use {{ min_perl_version }};.
+# Child framework templates append equivalent_modules here (for example: Mojo::Base Dancer2 Moo Moose).
+[TestingAndDebugging::RequireUseStrict]
+equivalent_modules = Test2::V0 Object::Pad
+
+[TestingAndDebugging::RequireUseWarnings]
+equivalent_modules = Test2::V0 Object::Pad

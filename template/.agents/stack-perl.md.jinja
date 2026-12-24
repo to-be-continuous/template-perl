@@ -1,0 +1,25 @@
+# Stack Rules — Perl {{ min_perl_version }} ({{ project_name }}, {{ project_type }})
+
+## Commands
+
+- Fast lint, compile, POD, and author gate: `./scripts/verify-perl.sh --lint`
+- Unit and seeded property tests (`yath` + `Test2::V0`): `./scripts/verify-perl.sh --unit`
+- Security SAST, CPAN audit, OPA policy, SBOM, and Trivy scan: `./scripts/verify-perl.sh --security`
+- Deep `Devel::Cover` threshold and `Perl::MinimumVersion` check: `./scripts/verify-perl.sh --deep`
+- Full gate: `./scripts/verify-perl.sh --all`
+- Format Nix, Shell, TOML, and Perl files: `nix fmt`
+
+## Strict Modern Perl Rules (Zero Tolerance)
+
+- Start every `.pm`, `.pl`, and `.t` file with `use {{ min_perl_version }};`, `use utf8;`, and `use autodie;` (in production code). Never fall back to bare `use strict; use warnings;` without a modern version pragma.
+- Use native subroutine signatures (`sub foo ($left, $right)`) and `Type::Params` / `Types::Standard` validation on public API boundaries. Never use Perl prototypes (`sub foo ($$)`) or manual `@_` unpacking.
+- Never use `eval "$str"`, two-argument `open`, bareword filehandles, indirect object notation (`new Foo`), `each %hash`, `no strict`, `no warnings`, backticks / `qx{}`, single-string `system("cmd $arg")`, or `Taint::Runtime`.
+- Use three-argument lexical `open my $fh, '<:encoding(UTF-8)', $path;` and list-form `system($cmd, @args)` or `IPC::Open3`.
+- Use native `try { ... } catch ($err) { ... }` instead of `eval { ... }` or `Try::Tiny`.
+- Use explicit lexical loop variables (`while (my $line = <$fh>)`) instead of relying on global `$_`.
+- Keep tests on `Test2::V0` (never legacy `Test::More`) and maintain statement coverage >= {{ min_coverage_stmt }}% and branch coverage >= {{ min_coverage_branch }}%.
+- Inject child CPAN modules through `harness.perl.extraPackages = [ (ps: [ ... ]) ];` inside `nix/parts/20-*.nix` so all layers share one unified `perl.withPackages` environment.
+- Keep `cpanfile`{% if project_type == 'distribution' %} and `META.json`{% endif %} synchronized with runtime, test, and develop dependencies for `cpan-audit` and SBOM generation.
+- Never weaken `.perlcriticrc`, `statix.toml`, or `policy/perl.rego`; child stacks extend via `nix/parts/20-*.nix`, `scripts/verify.d/*/*.sh`, `policy/*.rego`, and `policy/semgrep-*.yml`.
+- Validate CI workflow edits locally before pushing (`actionlint`, `zizmor --persona=pedantic`, `check-jsonschema --builtin-schema gitlab-ci`).
+- Stop after 3 consecutive failures on the same error and report the exact blocker.

@@ -1,0 +1,80 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+{%- if project_type == 'script' %}
+use Carp qw(croak);
+{%- endif %}
+use Test2::V0;
+
+use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+subtest 'normalize_port validates boundaries and rejects invalid input' => sub {
+    is( normalize_port(1),                1,      'accepts lower bound port 1' );
+    is( normalize_port('8080'),           8080,   'accepts numeric string port' );
+    is( normalize_port(65_535),           65_535, 'accepts upper bound port 65535' );
+    is( warnings { normalize_port(443) }, [],     'emits zero warnings for valid port' );
+
+    like( dies { normalize_port(0) }, qr/between\s+1\s+and\s+65535/msx, 'rejects port 0' );
+    like(
+        dies { normalize_port(65_536) },
+        qr/between\s+1\s+and\s+65535/msx,
+        'rejects port above 65535'
+    );
+    like(
+        dies { normalize_port('http') },
+        qr/between\s+1\s+and\s+65535/msx,
+        'rejects non-numeric string'
+    );
+    ok( dies { normalize_port(undef) }, 'rejects undef via Type::Params' );
+};
+
+subtest 'clamp_score enforces bounds and defaults' => sub {
+    is( clamp_score(50),           50,  'keeps in-range score unchanged with defaults' );
+    is( clamp_score(-10),          0,   'clamps below default lower bound' );
+    is( clamp_score(150),          100, 'clamps above default upper bound' );
+    is( clamp_score( 5, 10, 20 ),  10,  'clamps to custom lower bound' );
+    is( clamp_score( 25, 10, 20 ), 20,  'clamps to custom upper bound' );
+    is( clamp_score( 15, 10, 20 ), 15,  'keeps in-range score for custom bounds' );
+
+    like(
+        dies { clamp_score( 5, 20, 10 ) },
+        qr/minimum\s+bound\s+must\s+not\s+exceed\s+maximum\s+bound/msx,
+        'rejects inverted bounds'
+    );
+    ok( dies { clamp_score('bad') }, 'rejects non-integer score via Type::Params' );
+};
+
+subtest 'format_greeting trims whitespace and rejects empty input' => sub {
+    is( format_greeting('Ada'),                'Hello, Ada!',   'formats clean name' );
+    is( format_greeting("  Grace \t "),        'Hello, Grace!', 'trims surrounding whitespace' );
+    is( warnings { format_greeting('Linus') }, [], 'emits zero warnings for valid name' );
+
+    like(
+        dies { format_greeting("   \t ") },
+        qr/name\s+must\s+not\s+be\s+empty/msx,
+        'rejects whitespace-only name'
+    );
+    ok( dies { format_greeting(undef) }, 'rejects undef via Type::Params' );
+};
+{%- if project_type == 'script' %}
+
+subtest 'CLI script runs successfully for valid arguments' => sub {
+    my $script       = 'script/{{ project_name }}.pl';
+    my @args_default = ( $^X, '-Ilib', $script, '--name', 'Ada' );
+    open my $fh_default, '-|:encoding(UTF-8)', @args_default
+        or croak "Failed to spawn script: $!";
+    my $out_default = do { local $/ = undef; <$fh_default> };
+    ok( close($fh_default), 'script exits 0 with --name' );
+    is( $out_default, "Hello, Ada!\n", 'prints expected greeting' );
+
+    my @args_port = ( $^X, '-Ilib', $script, '--name', 'Ada', '--port', '8080' );
+    open my $fh_port, '-|:encoding(UTF-8)', @args_port
+        or croak "Failed to spawn script: $!";
+    my $out_port = do { local $/ = undef; <$fh_port> };
+    ok( close($fh_port), 'script exits 0 with --name and --port' );
+    is( $out_port, "Hello, Ada! (port 8080)\n", 'prints expected greeting with port' );
+};
+{%- endif %}
+
+done_testing;

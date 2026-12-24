@@ -1,0 +1,78 @@
+package main
+
+import rego.v1
+
+# Helper guards so child policy/*.rego files can target META.json or CycloneDX SBOM independently.
+is_meta_json if {
+	input["meta-spec"]
+}
+
+is_cyclonedx_sbom if {
+	input.bomFormat == "CycloneDX"
+}
+
+# 1. Require CPAN Meta Spec v2 with static configuration.
+deny contains msg if {
+	is_meta_json
+	input["meta-spec"].version != "2"
+	msg := sprintf("META.json must declare meta-spec.version '2' (found '%v').", [input["meta-spec"].version])
+}
+
+deny contains msg if {
+	is_meta_json
+	input.dynamic_config != 0
+	msg := "META.json must set dynamic_config to 0 for reproducible builds."
+}
+
+# 2. Require explicit non-empty distribution name and known OSI/CPAN license.
+deny contains msg if {
+	is_meta_json
+	not input.name
+	msg := "META.json must declare a non-empty distribution name."
+}
+
+disallowed_licenses := {"unknown", "unrestricted"}
+
+deny contains msg if {
+	is_meta_json
+	count(input.license) == 0
+	msg := "META.json must declare at least one license."
+}
+
+deny contains msg if {
+	is_meta_json
+	some lic in input.license
+	lic in disallowed_licenses
+	msg := sprintf("META.json must not declare disallowed license '%s'.", [lic])
+}
+
+# 3. Require modern Perl runtime baseline (>= 5.040000 / {{ min_perl_version }}).
+deny contains msg if {
+	is_meta_json
+	not input.prereqs.runtime.requires.perl
+	msg := "META.json must declare prereqs.runtime.requires.perl."
+}
+
+deny contains msg if {
+	is_meta_json
+	req := input.prereqs.runtime.requires.perl
+	not startswith(req, "5.04")
+	not startswith(req, "v5.4")
+	msg := sprintf("META.json prereqs.runtime.requires.perl must target Perl >= v5.40 (found '%s').", [req])
+}
+
+# 4. Validate CycloneDX SBOM structure and block banned Perl modules.
+banned_perl_modules := {"Taint::Runtime", "B::Lint"}
+
+deny contains msg if {
+	is_cyclonedx_sbom
+	not input.specVersion
+	msg := "CycloneDX SBOM must declare specVersion."
+}
+
+deny contains msg if {
+	is_cyclonedx_sbom
+	some component in input.components
+	component.name in banned_perl_modules
+	msg := sprintf("CycloneDX SBOM contains banned legacy Perl module '%s'.", [component.name])
+}

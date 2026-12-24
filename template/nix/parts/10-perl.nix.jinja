@@ -1,0 +1,76 @@
+{ lib, flake-parts-lib, ... }: {
+  options.perSystem = flake-parts-lib.mkPerSystemOption (
+    { pkgs, ... }: {
+      options.harness.perl = {
+        interpreter = lib.mkOption {
+          type = lib.types.package;
+          default = pkgs.perl;
+          description = "Base Perl interpreter package used to construct the unified perlEnv.";
+        };
+
+        extraPackages = lib.mkOption {
+          type = lib.types.listOf (lib.types.functionTo (lib.types.listOf lib.types.package));
+          default = [ ];
+          description = "List of (ps: [ ... ]) functions merged across child layers into the single perl.withPackages environment.";
+        };
+      };
+    }
+  );
+
+  config.perSystem =
+    { config, pkgs, ... }:
+    let
+      basePerlPkgs =
+        ps:
+        [
+          ps.CPANAudit
+          ps.DevelCover
+          ps.DevelNYTProf
+          ps.ModuleBuildTiny
+          ps.ModuleCPANfile
+          ps.PerlCritic
+          ps.PerlCriticCommunity
+          ps.PerlCriticPulp
+          ps.PerlMinimumVersion
+          ps.PerlTidy
+          ps.Test2Harness
+          ps.Test2Suite
+          ps.TestDeep
+          ps.TestFatal
+          ps.TestMinimumVersion
+          ps.TestPod
+          ps.TestPodCoverage
+          ps.TestVars
+          ps.TestWarnings
+          ps.TypeTiny
+        ]
+        ++ lib.optionals ((ps.PerlCriticTooMuchCode or null) != null) [ ps.PerlCriticTooMuchCode ];
+
+      perlEnv = config.harness.perl.interpreter.withPackages (
+        ps: basePerlPkgs ps ++ lib.concatMap (fn: fn ps) config.harness.perl.extraPackages
+      );
+    in
+    {
+      treefmt.settings.formatter.perltidy = {
+        command = "${perlEnv}/bin/perltidy";
+        options = [
+          "-b"
+          "-bext=/"
+          "--profile=.perltidyrc"
+        ];
+        includes = [
+          "*.pl"
+          "*.pm"
+          "*.t"
+          "Build.PL"
+          "cpanfile"
+        ];
+      };
+
+      harness.packages = [
+        perlEnv
+        pkgs.perlnavigator
+        pkgs.cdxgen
+      ];
+    };
+}

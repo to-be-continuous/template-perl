@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export NIX_ABORT_ON_WARN=true
+MODE="${1:---lint}"
+
+run_quiet() {
+  local label="$1"
+  shift
+  local out
+  if ! out="$("$@" 2>&1)"; then
+    echo "FAIL [$label]: $*"
+    echo "$out"
+    return 1
+  fi
+  echo "PASS [$label]"
+}
+
+{% raw %}collect_perl_files() {
+  find . \
+    \( -path './.git' -o -path './.direnv' -o -path './local' -o -path './cover_db' -o -path './blib' -o -path './_build' \) -prune \
+    -o -type f \( -name '*.pm' -o -name '*.pl' -o -name '*.t' -o -name 'Build.PL' \) -print |
+    sort
+}
+
+collect_source_perl_files() {
+  local dirs=()
+  if [[ -d lib ]]; then
+    dirs+=(lib)
+  fi
+  if [[ -d script ]]; then
+    dirs+=(script)
+  fi
+  if ((${#dirs[@]} > 0)); then
+    find "${dirs[@]}" -type f \( -name '*.pm' -o -name '*.pl' \) | sort
+  fi
+}
+
+run_shellcheck() {
+  shopt -s globstar nullglob
+  local files=(scripts/**/*.sh .githooks/*)
+  if ((${#files[@]} > 0)); then
+    shellcheck --severity=style "${files[@]}"
+  fi
+}
+
+run_gitlab_schema() {
+  shopt -s nullglob
+  local files=()
+  if [[ -f .gitlab-ci.yml ]]; then
+    files+=(.gitlab-ci.yml)
+  fi
+  files+=(.gitlab/ci/*.yml)
+  if ((${#files[@]} > 0)); then
+    check-jsonschema --builtin-schema gitlab-ci "${files[@]}"
+  fi
+}
+
+run_perl_compile() {
+  local failed=0
+  local files=()
+  mapfile -t files < <(collect_perl_files)
+  local file
+  for file in "${files[@]}"; do
+    perl -Ilib -wc "$file" || failed=1
+  done
+  if [[ -f cpanfile ]]; then
+    perl -MModule::CPANfile -e 'Module::CPANfile->load("cpanfile")' || failed=1
+  fi
+  return "$failed"
+}
+
+run_perlcritic() {
+  local files=()
+  mapfile -t files < <(collect_perl_files)
+  if ((${#files[@]} > 0)); then
+    perlcritic --profile .perlcriticrc "${files[@]}"
+  fi
+}
+
+run_perlcritic_security() {
+  local files=()
+  mapfile -t files < <(collect_perl_files)
+  if ((${#files[@]} > 0)); then
+    perlcritic --profile .perlcriticrc --theme security --severity 5 "${files[@]}"
+  fi
+}
+
+run_podchecker() {
+  if [[ ! -d lib ]]; then
+    return 0
+  fi
+  local files=()
+  mapfile -t files < <(find lib -type f \( -name '*.pm' -o -name '*.pod' \) | sort)
+  if ((${#files[@]} > 0)); then
+    podchecker -warnings "${files[@]}"
+  fi
+}
+
+run_author_xt() {
+  shopt -s nullglob
+  local tests=(xt/*.t)
+  if ((${#tests[@]} > 0)); then
+    prove -Ilib -q "${tests[@]}"
+  fi
+}
+
+run_unit_tests() {
+  shopt -s nullglob
+  local tests=(t/*.t)
+  if ((${#tests[@]} == 0)); then
+    return 0
+  fi
+  if command -v yath >/dev/null 2>&1; then
+    yath test -Ilib -q t
+  else
+    prove -lrq t
+  fi
+}
+
+run_semgrep() {
+  shopt -s nullglob
+  local configs=(policy/semgrep-*.yml)
+  local args=()
+  local cfg
+  for cfg in "${configs[@]}"; do
+    args+=(--config "$cfg")
+  done
+  if ((${#args[@]} > 0)); then
+    SEMGREP_SEND_METRICS=off semgrep "${args[@]}" --metrics=off --error --quiet \
+      --exclude .direnv --exclude cover_db --exclude local --exclude blib --exclude _build --exclude policy .
+  fi
+}
+
+run_sbom() {
+  if command -v cdxgen >/dev/null 2>&1; then
+    if cdxgen -t perl --no-recurse -o sbom-perl.cdx.json . >/dev/null 2>&1 && [[ -s sbom-perl.cdx.json ]]; then
+      return 0
+    fi
+  fi
+  trivy fs \
+    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs local --skip-dirs blib --skip-dirs _build \
+    --format cyclonedx --output sbom-perl.cdx.json .
+}
+
+run_conftest() {
+  shopt -s nullglob
+  local policies=(policy/*.rego)
+  if ((${#policies[@]} == 0)); then
+    return 0
+  fi
+  local targets=()
+  if [[ -f META.json ]]; then
+    targets+=(META.json)
+  fi
+  if [[ -f sbom-perl.cdx.json ]]; then
+    targets+=(sbom-perl.cdx.json)
+  fi
+  if ((${#targets[@]} > 0)); then
+    conftest test --policy policy "${targets[@]}"
+  fi
+}
+
+run_hooks() {
+  local phase="$1"
+  local dir="scripts/verify.d/$phase"
+  local failed=0
+  local hook
+  shopt -s nullglob
+  for hook in "$dir"/*.sh; do
+    if [[ -x $hook ]]; then
+      run_quiet "hook:${phase}:$(basename "$hook" .sh)" "$hook" || failed=1
+    elif [[ -f $hook ]]; then
+      run_quiet "hook:${phase}:$(basename "$hook" .sh)" bash "$hook" || failed=1
+    fi
+  done
+  return "$failed"
+}{% endraw %}
+
+run_lint() {
+  local failed=0
+
+  run_quiet "treefmt" nix fmt -- --fail-on-change || failed=1
+  run_quiet "statix" statix check . || failed=1
+  run_quiet "deadnix" deadnix --fail . || failed=1
+  run_quiet "nixf-tidy" ./scripts/check-nixf.sh || failed=1
+  run_quiet "flake-checker" flake-checker --fail-mode || failed=1
+  run_quiet "shellcheck" run_shellcheck || failed=1
+  run_quiet "yamllint" yamllint -s . || failed=1
+  run_quiet "secrets" betterleaks dir . --redact || failed=1
+
+  if [[ -f .gitlab-ci.yml || -d .gitlab/ci ]]; then
+    run_quiet "gitlab-ci-schema" run_gitlab_schema || failed=1
+  fi
+
+  if [[ -d .github ]]; then
+    run_quiet "actionlint" actionlint || failed=1
+    run_quiet "zizmor" zizmor --persona=pedantic .github || failed=1
+  fi
+
+  run_quiet "perl-compile" run_perl_compile || failed=1
+  run_quiet "perlcritic" run_perlcritic || failed=1
+{%- if project_type == 'distribution' %}
+  run_quiet "podchecker" run_podchecker || failed=1
+{%- endif %}
+  if [[ -d xt ]]; then
+    run_quiet "author-xt" run_author_xt || failed=1
+  fi
+
+  run_hooks lint || failed=1
+
+  return "$failed"
+}
+
+run_unit() {
+  local failed=0
+
+  if [[ -d t ]]; then
+    run_quiet "yath-unit" run_unit_tests || failed=1
+  fi
+
+  run_hooks unit || failed=1
+
+  return "$failed"
+}
+
+run_security() {
+  local failed=0
+
+  run_quiet "perlcritic-security" run_perlcritic_security || failed=1
+  run_quiet "semgrep" run_semgrep || failed=1
+  run_quiet "cpan-audit" cpan-audit deps --no-corelist . || failed=1
+  run_quiet "sbom-cyclonedx" run_sbom || failed=1
+  run_quiet "conftest-opa" run_conftest || failed=1
+  run_quiet "trivy-cve" trivy fs \
+    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs local --skip-dirs blib --skip-dirs _build \
+    --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 \
+    --format sarif --output trivy-perl.sarif . || failed=1
+
+  run_hooks security || failed=1
+
+  return "$failed"
+}
+
+run_coverage() {
+{% raw %}  shopt -s nullglob
+  local tests=(t/*.t)
+  local sources=()
+  mapfile -t sources < <(collect_source_perl_files)
+  if ((${#tests[@]} == 0 || ${#sources[@]} == 0)); then
+    return 0
+  fi{% endraw %}
+
+  rm -rf cover_db
+  HARNESS_PERL_SWITCHES="-MDevel::Cover=-silent,1,+ignore,^/nix/store/,+ignore,^local/,+ignore,^t/,+ignore,^xt/,+ignore,^scripts/" \
+    prove -lrq t || return 1
+  cover -silent -report json || return 1
+  ./scripts/check-coverage.pl cover_db/cover.json "{{ min_coverage_stmt }}" "{{ min_coverage_branch }}" || return 1
+  if [[ ${KEEP_COVER_DB:-0} != "1" ]]; then
+    rm -rf cover_db
+  fi
+}
+
+run_min_version() {
+{% raw %}  local sources=()
+  mapfile -t sources < <(collect_source_perl_files)
+  if ((${#sources[@]} == 0)); then
+    return 0
+  fi{% endraw %}
+  perl -MPerl::MinimumVersion -Mversion -e '
+    my $max = version->parse("{{ min_perl_version }}");
+    my $failed = 0;
+    for my $file (@ARGV) {
+      my $doc = Perl::MinimumVersion->new($file)
+        or die "Cannot parse $file with Perl::MinimumVersion\n";
+      my $min = $doc->minimum_version;
+      if (defined $min && version->parse($min) > $max) {
+        warn "FAIL: $file requires Perl $min (exceeds declared {{ min_perl_version }})\n";
+        $failed = 1;
+      }
+    }
+    exit $failed;
+  ' "${sources[@]}"
+}
+
+run_deep() {
+  local failed=0
+
+  run_quiet "devel-cover" run_coverage || failed=1
+  run_quiet "perl-min-version" run_min_version || failed=1
+
+  run_hooks deep || failed=1
+
+  return "$failed"
+}
+
+case "$MODE" in
+--lint) run_lint ;;
+--unit) run_unit ;;
+--security) run_security ;;
+--deep | --coverage) run_deep ;;
+--all)
+  run_lint
+  run_unit
+  run_security
+  run_deep
+  ;;
+*)
+  echo "Usage: $0 [--lint|--unit|--security|--deep|--coverage|--all]"
+  exit 2
+  ;;
+esac

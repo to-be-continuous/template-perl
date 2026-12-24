@@ -1,0 +1,20 @@
+# {{ project_name }}
+
+{{ project_description }}
+
+## Quickstart (Nix + Modern Perl {{ min_perl_version }})
+
+```bash
+git init && git add .
+nix flake update
+nix develop --command ./scripts/verify-perl.sh --lint
+nix develop --command ./scripts/verify-perl.sh --unit
+```
+
+## Quality Gates
+
+- `./scripts/verify-perl.sh --lint` — Nix/Shell/YAML/CI checks, `perltidy` (`nix fmt -- --fail-on-change`), `perl -Ilib -wc`, `perlcritic`,{% if project_type == 'distribution' %} `podchecker`,{% endif %} author `xt/` tests, and `scripts/verify.d/lint/*.sh`.
+- `./scripts/verify-perl.sh --unit` — `yath test -Ilib -q` (`Test2::V0`, `Type::Tiny` contract checks, seeded property tests) and `scripts/verify.d/unit/*.sh`.
+- `./scripts/verify-perl.sh --security` — `perlcritic --theme security --severity 5`, Semgrep (`policy/semgrep-*.yml`), `cpan-audit deps .`, CycloneDX SBOM, Conftest OPA (`policy/*.rego`), Trivy CVE/secret scan (SARIF), and `scripts/verify.d/security/*.sh`.
+- `./scripts/verify-perl.sh --deep` — `Devel::Cover` statement (`>= {{ min_coverage_stmt }}%`) and branch (`>= {{ min_coverage_branch }}%`) enforcement via `scripts/check-coverage.pl`, `Perl::MinimumVersion` check, and `scripts/verify.d/deep/*.sh`.
+- `./scripts/verify-perl.sh --all` — Run every gate in order.

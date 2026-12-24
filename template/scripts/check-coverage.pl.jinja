@@ -1,0 +1,62 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+use Carp     qw(croak);
+use JSON::PP qw(decode_json);
+
+sub extract_metric ( $summary, $key ) {
+    my $entry = $summary->{$key};
+    if ( !defined $entry ) {
+        return ( 100.0, 0 );
+    }
+    if ( ref $entry eq 'HASH' ) {
+        my $total = $entry->{total} // 0;
+        if ( $total == 0 ) {
+            return ( 100.0, 0 );
+        }
+        if ( defined $entry->{percentage} ) {
+            return ( 0.0 + $entry->{percentage}, $total );
+        }
+        my $covered = $entry->{covered} // 0;
+        return ( ( $covered / $total ) * 100.0, $total );
+    }
+    return ( 0.0 + $entry, 1 );
+}
+
+sub main (@argv) {
+    my $json_path  = $argv[0] // 'cover_db/cover.json';
+    my $min_stmt   = 0.0 + ( $argv[1] // $ENV{MIN_COVERAGE_STMT}   // {{ min_coverage_stmt }} );
+    my $min_branch = 0.0 + ( $argv[2] // $ENV{MIN_COVERAGE_BRANCH} // {{ min_coverage_branch }} );
+
+    open my $fh, '<:raw', $json_path;
+    my $raw = do { local $/ = undef; <$fh> };
+    close $fh;
+
+    my $data  = decode_json($raw);
+    my $total = $data->{summary}{Total} // croak "Missing summary.Total in $json_path";
+
+    my ( $stmt_pct,   $stmt_total )   = extract_metric( $total, 'statement' );
+    my ( $branch_pct, $branch_total ) = extract_metric( $total, 'branch' );
+
+    printf
+        "Devel::Cover summary: statement=%.2f%% (n=%d, min=%.2f%%) branch=%.2f%% (n=%d, min=%.2f%%)\n",
+        $stmt_pct, $stmt_total, $min_stmt, $branch_pct, $branch_total, $min_branch;
+
+    my $failed = 0;
+    if ( $stmt_pct < $min_stmt ) {
+        printf {*STDERR} "FAIL: statement coverage %.2f%% is below minimum %.2f%%\n",
+            $stmt_pct, $min_stmt;
+        $failed = 1;
+    }
+    if ( $branch_pct < $min_branch ) {
+        printf {*STDERR} "FAIL: branch coverage %.2f%% is below minimum %.2f%%\n",
+            $branch_pct, $min_branch;
+        $failed = 1;
+    }
+
+    return $failed;
+}
+
+exit main(@ARGV) unless caller;

@@ -1,0 +1,25 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use File::Find qw(find);
+use Test::More;
+use Test::Pod 1.52;
+
+my @pod_files;
+if ( -d 'lib' ) {
+    find(
+        sub {
+            if ( -e $_ && !-d _ && /\.(?:pm|pod)\z/msx ) {
+                push @pod_files, $File::Find::name;
+            }
+        },
+        'lib',
+    );
+}
+
+if ( !@pod_files ) {
+    plan skip_all => 'No Perl modules under lib/ to check for POD syntax';
+}
+
+all_pod_files_ok('lib');

@@ -1,0 +1,44 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use Getopt::Long qw(GetOptionsFromArray);
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );
+
+use {{ module_name }} qw(format_greeting normalize_port);
+
+sub main (@argv) {
+    my $name = 'world';
+    my $port;
+
+    my $ok = GetOptionsFromArray(
+        \@argv,
+        'name=s' => \$name,
+        'port=s' => \$port,
+    );
+    if ( !$ok ) {
+        print {*STDERR} "Usage: $0 [--name NAME] [--port PORT]\n";
+        return 2;
+    }
+
+    try {
+        my $greeting = format_greeting($name);
+        if ( defined $port ) {
+            my $normalized = normalize_port($port);
+            say "$greeting (port $normalized)";
+        } else {
+            say $greeting;
+        }
+        return 0;
+    } catch ($err) {
+        print {*STDERR} "Error: $err";
+        return 1;
+    }
+}
+
+exit main(@ARGV) unless caller;

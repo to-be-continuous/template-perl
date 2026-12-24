@@ -1,0 +1,6 @@
+lint:perl:
+  extends: .perl-nix-base
+  stage: lint
+  script:
+    - nix develop --command ./scripts/verify-perl.sh --lint
+    - nix develop --command betterleaks git .

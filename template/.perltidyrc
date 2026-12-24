@@ -1,0 +1,20 @@
+# Use 4-space indentation and a 100-column line limit.
+--indent-columns=4
+--maximum-line-length=100
+--continuation-indentation=4
+--nooutdent-long-quotes
+
+# Keep braces tight and consistent (K&R style).
+--noopening-brace-on-new-line
+--cuddled-else
+--space-for-semicolon
+
+# Format containers cleanly without visual vertical alignment drift.
+--paren-tightness=1
+--square-bracket-tightness=1
+--brace-tightness=1
+--block-brace-tightness=0
+--vertical-tightness=0
+
+# Keep output deterministic for CI checks.
+--noblanks-before-comments

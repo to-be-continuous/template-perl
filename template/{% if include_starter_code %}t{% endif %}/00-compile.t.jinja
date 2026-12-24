@@ -1,0 +1,18 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use Test2::V0;
+
+use {{ module_name }};
+
+ok( defined ${{ module_name }}::VERSION, '{{ module_name }} defines $VERSION' );
+{%- if project_type == 'script' %}
+
+subtest 'CLI script compiles cleanly with warnings' => sub {
+    my $exit = system $^X, '-Ilib', '-wc', 'script/{{ project_name }}.pl';
+    is( $exit, 0, 'script/{{ project_name }}.pl compiles cleanly' );
+};
+{%- endif %}
+
+done_testing;

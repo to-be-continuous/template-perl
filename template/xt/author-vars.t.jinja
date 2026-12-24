@@ -1,0 +1,25 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use File::Find qw(find);
+use Test::More;
+use Test::Vars 0.015;
+
+my @pm_files;
+if ( -d 'lib' ) {
+    find(
+        sub {
+            if ( -e $_ && !-d _ && /\.pm\z/msx ) {
+                push @pm_files, $File::Find::name;
+            }
+        },
+        'lib',
+    );
+}
+
+if ( !@pm_files ) {
+    plan skip_all => 'No Perl modules under lib/ to check for unused variables';
+}
+
+all_vars_ok();

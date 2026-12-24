@@ -1,0 +1,18 @@
+# Managed by template-perl (synced into .git/info/exclude by nix/parts/00-harness.nix)
+.direnv/
+_build/
+blib/
+Build
+MYMETA.json
+MYMETA.yml
+local/
+cover_db/
+nytprof/
+nytprof.out
+*.tdy
+*.bak
+*.ERR
+*.sarif
+*.cdx.json
+result
+result-*

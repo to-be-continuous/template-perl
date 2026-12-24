@@ -1,0 +1,108 @@
+package {{ module_name }};
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp            qw(croak);
+use Exporter        qw(import);
+use Type::Params    qw(signature);
+use Types::Standard qw(Int Str);
+
+our $VERSION   = '0.1.0';
+our @EXPORT_OK = qw(clamp_score format_greeting normalize_port);
+
+my $CHECK_PORT = signature( positional => [ Str | Int ] );
+my $CHECK_CLAMP =
+    signature( positional => [ Int, Int, { default => 0 }, Int, { default => 100 } ] );
+my $CHECK_NAME = signature( positional => [Str] );
+
+sub normalize_port ($raw_port) {
+    my ($port) = $CHECK_PORT->($raw_port);
+    if ( $port !~ /\A[0-9]+\z/msx || $port < 1 || $port > 65_535 ) {
+        croak 'port must be an integer between 1 and 65535';
+    }
+    return 0 + $port;
+}
+
+sub clamp_score ( $value, $min = 0, $max = 100 ) {
+    my ( $v, $lo, $hi ) = $CHECK_CLAMP->( $value, $min, $max );
+    if ( $lo > $hi ) {
+        croak 'minimum bound must not exceed maximum bound';
+    }
+    if ( $v < $lo ) {
+        return $lo;
+    }
+    if ( $v > $hi ) {
+        return $hi;
+    }
+    return $v;
+}
+
+sub format_greeting ($name) {
+    my ($raw_name) = $CHECK_NAME->($name);
+    my $clean = trim($raw_name);
+    if ( $clean eq q{} ) {
+        croak 'name must not be empty';
+    }
+    return "Hello, $clean!";
+}
+
+__END__
+
+=encoding UTF-8
+
+=head1 NAME
+
+{{ module_name }} - {{ project_description }}
+
+=head1 VERSION
+
+version 0.1.0
+
+=head1 SYNOPSIS
+
+    use {{ min_perl_version }};
+    use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+    my $port     = normalize_port('8080');
+    my $score    = clamp_score(120, 0, 100);
+    my $greeting = format_greeting('Ada');
+
+=head1 DESCRIPTION
+
+{{ module_name }} provides validated core helper functions written in strict
+modern Perl {{ min_perl_version }} with L<Type::Params> runtime contracts.
+
+=head1 FUNCTIONS
+
+=head2 normalize_port
+
+    my $port = normalize_port($raw_port);
+
+Validates that C<$raw_port> is a positive integer between C<1> and C<65535>
+and returns its numeric value. Throws an exception on invalid input.
+
+=head2 clamp_score
+
+    my $clamped = clamp_score($value, $min, $max);
+
+Clamps integer C<$value> within the inclusive range C<[$min, $max]> (defaulting
+to C<[0, 100]>). Throws an exception when C<$min> exceeds C<$max>.
+
+=head2 format_greeting
+
+    my $message = format_greeting($name);
+
+Trims leading and trailing whitespace from C<$name> and returns a greeting
+string. Throws an exception when the trimmed name is empty.
+
+=head1 AUTHOR
+
+{{ author }}
+
+=head1 LICENSE
+
+This software is licensed under the {{ license }} license.
+
+=cut

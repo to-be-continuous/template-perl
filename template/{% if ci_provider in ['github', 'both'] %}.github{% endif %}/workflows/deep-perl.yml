@@ -1,0 +1,24 @@
+name: Perl Deep Coverage and Compatibility Verification
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  deep:
+    name: Devel::Cover Thresholds and Perl::MinimumVersion
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Nix environment
+        uses: ./.github/actions/setup-nix-perl
+
+      - name: Run deep Perl verification gates
+        run: nix develop --command ./scripts/verify-perl.sh --deep
