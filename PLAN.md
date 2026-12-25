@@ -1,50 +1,50 @@
-# Plan d'implémentation — `template-perl`
+# Implementation Plan — `template-perl`
 
-> Basé sur l'état de l'art [docs/STATE_OF_THE_ART.md](docs/STATE_OF_THE_ART.md), sur le socle de *harness engineering* (`template-base`) et sur les conventions établies par `template-ansible` et `nix-template`.
+> Based on the state of the art ([docs/STATE_OF_THE_ART.md](docs/STATE_OF_THE_ART.md)), the harness engineering base (`template-base`), and the conventions from `template-ansible` and `nix-template`.
 
-## 1. Objectif et contrat d'héritage (3 couches)
+## 1. Goal and Inheritance Contract (3 Layers)
 
-`template-perl` est un template Copier strict pour tout projet **Perl moderne (v5.40+ / Nix Perl 5.42)** (`distribution` CPAN/module ou `script` CLI) :
+`template-perl` is a strict Copier template for **modern Perl (v5.40+ / Nix Perl 5.42)** projects. It supports CPAN/module `distribution` and CLI `script` projects:
 
-- **Hérite de `template-base`** par superposition Copier sans submodule et avec **zéro conflit de fichiers**.
-- **Est héritable par des templates spécialisés** (`template-mojolicious-perl`, `template-dancer2-perl`, `template-catalyst-perl`, etc.) via des points d'extension additifs dédiés.
+- **Inherits from `template-base`** through Copier overlay with no Git submodule and **zero file conflicts**.
+- **Supports child templates** (`template-mojolicious-perl`, `template-dancer2-perl`, `template-catalyst-perl`, and others) through additive extension points.
 
-| Couche | Fichier de réponses Copier | Rôle |
+| Layer | Copier Answers File | Role |
 |---|---|---|
-| 1. `template-base` | `.copier-answers.yml` | Harness générique (AGENTS, hooks, worktrees, `verify.sh`) |
+| 1. `template-base` | `.copier-answers.yml` | Generic harness (AGENTS, hooks, worktrees, `verify.sh`) |
 | 2. `template-perl` | `.copier-answers.perl.yml` | Perl 5.42 Nix `flake-parts`, `perltidy`, `Perl::Critic`, `Test2::V0`, `Devel::Cover`, `cpan-audit` |
-| 3. `template-<techno>-perl` | `.copier-answers.<techno>-perl.yml` | Extensions framework (Mojolicious, Dancer2, DBIx::Class, règles politiques dédiées) |
+| 3. `template-<techno>-perl` | `.copier-answers.<techno>-perl.yml` | Framework extensions (Mojolicious, Dancer2, DBIx::Class, custom policy rules) |
 
-### Mécanismes d'héritabilité garantis
-1. **Nix `flake-parts` modulaire + injection CPAN (`nix/parts/`)** :
-   - `nix/parts/00-harness.nix` définit les options `perSystem.harness.*`.
-   - `nix/parts/10-perl.nix` expose `perSystem.harness.perl.extraPackages` (fonction `ps: [ ... ]`) afin qu'un enfant (`nix/parts/20-mojolicious.nix`) injecte simplement `ps.Mojolicious` et ses modules CPAN dans l'interpréteur unique `perl.withPackages` sans dupliquer Perl ni créer de conflit de `PATH`.
-2. **Hooks de vérification additifs (`scripts/verify.d/{lint,unit,security,deep}/*.sh`)** : `scripts/verify-perl.sh` exécute ses propres portes puis chaque hook enfant exécutable.
-3. **Politiques & SAST extensibles (`policy/`)** : `conftest` charge tous les `policy/*.rego`, `semgrep` charge tous les `policy/semgrep-*.yml`.
-4. **Configurations Perl extensibles** : `.perlcriticrc` documente `equivalent_modules` / `extra_importers` pour les frameworks enfants (`Mojo::Base`, `Dancer2`) ; `cpanfile` sert de contrat de dépendances pour `cpan-audit` et `cdxgen`.
-5. **Règles agent & ignore sans collision** : `.agents/stack-perl.md` et `.gitignore.d/10-perl.ignore` (synchronisé dans `.git/info/exclude`).
-6. **Option `include_starter_code`** (`bool`, défaut `true`) : permet à un template enfant de poser son propre squelette applicatif sans écrasement dans `lib/`, `script/` ou `t/`.
+### Guaranteed Inheritance Mechanisms
+1. **Modular Nix `flake-parts` and CPAN injection (`nix/parts/`)**:
+   - `nix/parts/00-harness.nix` defines the `perSystem.harness.*` options.
+   - `nix/parts/10-perl.nix` exposes `perSystem.harness.perl.extraPackages` (a `ps: [ ... ]` function). A child template (`nix/parts/20-mojolicious.nix`) adds `ps.Mojolicious` and its CPAN modules into the single `perl.withPackages` interpreter. This stops Perl duplication and `PATH` conflicts.
+2. **Additive check hooks (`scripts/verify.d/{lint,unit,security,deep}/*.sh`)**: `scripts/verify-perl.sh` runs its own gates first, then runs each executable child hook.
+3. **Extensible policies and SAST (`policy/`)**: `conftest` loads all `policy/*.rego` files. `semgrep` loads all `policy/semgrep-*.yml` files.
+4. **Extensible Perl configurations**: `.perlcriticrc` documents `equivalent_modules` and `extra_importers` for child frameworks (`Mojo::Base`, `Dancer2`). `cpanfile` defines the dependency contract for `cpan-audit` and `cdxgen`.
+5. **Collision-free agent rules and ignore files**: `.agents/stack-perl.md` and `.gitignore.d/10-perl.ignore` (synced into `.git/info/exclude`).
+6. **`include_starter_code` option** (`bool`, default `true`): Lets a child template add its own starter code in `lib/`, `script/`, or `t/` without file overwrites.
 
-## 2. Variables Copier (`copier.yml`)
+## 2. Copier Variables (`copier.yml`)
 
 - `_subdirectory: template`
 - `_templates_suffix: .jinja`
 - `_answers_file: .copier-answers.perl.yml`
-- `project_type`: `distribution` | `script` (défaut `distribution`)
-- `project_name`: `str` validé `^[a-z][a-z0-9_-]*$`
-- `module_name`: `str` validé `^[A-Z][A-Za-z0-9_]*(::[A-Z][A-Za-z0-9_]*)*$` (ex. `App::Demo`)
+- `project_type`: `distribution` | `script` (default `distribution`)
+- `project_name`: `str`, matches `^[a-z][a-z0-9_-]*$`
+- `module_name`: `str`, matches `^[A-Z][A-Za-z0-9_]*(::[A-Z][A-Za-z0-9_]*)*$` (for example `App::Demo`)
 - `project_description`: `str`
-- `author`: `str` (défaut `Pythonpoison48`)
-- `license`: `str` (défaut `MIT`)
-- `default_branch`: `str` (défaut `main`)
-- `min_perl_version`: `"v5.40"` | `"v5.42"` (défaut `"v5.40"`)
-- `min_coverage_stmt`: `int` (défaut `85`)
-- `min_coverage_branch`: `int` (défaut `70`)
-- `include_starter_code`: `bool` (défaut `true`)
-- `ci_provider`: `both` | `github` | `gitlab` | `none` (défaut `both`)
-- `binary_cache`: `cachix` | `attic` | `harmonia` | `niks3` | `none` (défaut `cachix`)
+- `author`: `str` (default `Pythonpoison48`)
+- `license`: `str` (default `MIT`)
+- `default_branch`: `str` (default `main`)
+- `min_perl_version`: `"v5.40"` | `"v5.42"` (default `"v5.40"`)
+- `min_coverage_stmt`: `int` (default `85`)
+- `min_coverage_branch`: `int` (default `70`)
+- `include_starter_code`: `bool` (default `true`)
+- `ci_provider`: `both` | `github` | `gitlab` | `none` (default `both`)
+- `binary_cache`: `cachix` | `attic` | `harmonia` | `niks3` | `none` (default `cachix`)
 
-## 3. Arborescence du dépôt et des fichiers générés
+## 3. Repository and Output File Tree
 
 ```text
 template-perl/
@@ -66,8 +66,8 @@ template-perl/
     ├── .perlcriticrc.jinja
     ├── .perltidyrc
     ├── .yamllint.yml
-    ├── Build.PL.jinja                            (si project_type == distribution)
-    ├── META.json.jinja                           (si project_type == distribution)
+    ├── Build.PL.jinja                            (if project_type == distribution)
+    ├── META.json.jinja                           (if project_type == distribution)
     ├── cpanfile.jinja
     ├── LICENSE.jinja
     ├── README.md.jinja
@@ -76,15 +76,15 @@ template-perl/
     ├── nix/parts/
     │   ├── 00-harness.nix
     │   └── 10-perl.nix.jinja
-    ├── lib/{{ module_path }}.pm.jinja            (si include_starter_code)
-    ├── script/{{ project_name }}.pl.jinja        (si include_starter_code && script)
+    ├── lib/{{ module_path }}.pm.jinja            (if include_starter_code)
+    ├── script/{{ project_name }}.pl.jinja        (if include_starter_code && script)
     ├── t/
-    │   ├── 00-compile.t.jinja                    (si include_starter_code)
-    │   ├── 01-basic.t.jinja                      (si include_starter_code, Test2::V0 + Type::Tiny)
-    │   └── 02-property.t.jinja                   (si include_starter_code, PBT déterministe amorcé)
+    │   ├── 00-compile.t.jinja                    (if include_starter_code)
+    │   ├── 01-basic.t.jinja                      (if include_starter_code, Test2::V0 + Type::Tiny)
+    │   └── 02-property.t.jinja                   (if include_starter_code, seeded deterministic PBT)
     ├── xt/
-    │   ├── author-pod.t                          (si distribution)
-    │   ├── author-pod-coverage.t                 (si distribution)
+    │   ├── author-pod.t                          (if distribution)
+    │   ├── author-pod-coverage.t                 (if distribution)
     │   └── author-vars.t                         (Test::Vars)
     ├── policy/
     │   ├── perl.rego.jinja
@@ -94,47 +94,47 @@ template-perl/
     │   ├── check-nixf.sh
     │   ├── verify-perl.sh.jinja
     │   └── verify.d/{lint,unit,security,deep}/.gitkeep
-    ├── .github/                                  (si ci_provider in [github, both])
+    ├── .github/                                  (if ci_provider in [github, both])
     │   ├── zizmor.yml
     │   ├── actions/setup-nix-perl/action.yml.jinja
     │   └── workflows/{ci,lint,unit,security,deep}-perl.yml.jinja
-    └── .gitlab-ci.yml + .gitlab/ci/perl-*.yml    (si ci_provider in [gitlab, both])
+    └── .gitlab-ci.yml + .gitlab/ci/perl-*.yml    (if ci_provider in [gitlab, both])
 ```
 
-## 4. Couches de *quality gates* (`./scripts/verify-perl.sh`)
+## 4. Quality Gate Layers (`./scripts/verify-perl.sh`)
 
-Toutes les portes appliquent la règle du **succès silencieux** et `NIX_ABORT_ON_WARN=true`.
+All gates use the **silent-on-success** rule and set `NIX_ABORT_ON_WARN=true`.
 
-1. **`--lint`** :
-   - Socle Nix/Shell/YAML/CI (`nix fmt -- --fail-on-change` incluant `perltidy`, `statix`, `deadnix --fail`, `check-nixf.sh`, `flake-checker`, `shellcheck --severity=style`, `yamllint -s`, `betterleaks dir . --redact`, `gitlab-ci` schema, `actionlint`, `zizmor --persona=pedantic`).
-   - Statique Perl : `perl -Ilib -wc` sur tous les `.pm`, `.pl`, `.t`, `perlcritic --profile .perlcriticrc` (sévérité 3 + politiques `Community` et `Pulp`, compatible `use v5.40;`, signatures et `module_true`), `podchecker -warnings` (en mode `distribution`), tests auteur `xt/` (`Test::Pod`, `Test::Pod::Coverage`, `Test::Vars`).
-   - Hooks `scripts/verify.d/lint/*.sh`.
-2. **`--unit`** :
-   - Exécution de la suite `t/` via `yath test -Ilib -q` (`Test2::Harness` + `Test2::V0`, avec repli `prove -lr` si nécessaire), incluant les tests de propriétés déterministes (`t/02-property.t`) et les assertions de contrat `Type::Tiny` / `Type::Params`.
-   - Hooks `scripts/verify.d/unit/*.sh`.
-3. **`--security`** :
-   - `perlcritic --profile .perlcriticrc --theme security --severity 5` (CERT Perl : interdiction `eval "$str"`, `open` à 2 arguments, backticks, `no strict`, appels système non vérifiés).
-   - `semgrep` sur `policy/semgrep-*.yml` (règles `generic`/regex ciblant les motifs dangereux Perl, `Taint::Runtime`, `eval`, `open` 2-arg, `system` en chaîne).
-   - `cpan-audit deps .` (audit CVE sur `cpanfile` via `CPANSA::DB`).
-   - `conftest test --policy policy` sur `META.json` (si distribution) et configurations.
-   - Génération SBOM CycloneDX (`cdxgen -t perl -o sbom-perl.cdx.json .` ou `trivy fs --format cyclonedx`) + `trivy fs` (secrets, vulnérabilités, misconfig).
-   - Hooks `scripts/verify.d/security/*.sh`.
-4. **`--deep`** (alias `--coverage`) :
-   - Mesure de couverture via `Devel::Cover` (`HARNESS_PERL_SWITCHES=-MDevel::Cover=-silent,1,+ignore,^t/,+ignore,^xt/ prove -lr t`) + `cover -report json` + vérification stricte des seuils via `scripts/check-coverage.pl` (statement ≥ `min_coverage_stmt` %, branch ≥ `min_coverage_branch` %).
-   - Vérification `Perl::MinimumVersion` sur `lib/` et `script/`.
-   - Hooks `scripts/verify.d/deep/*.sh`.
-5. **`--all`** : exécute `--lint`, `--unit`, `--security`, `--deep`.
+1. **`--lint`**:
+   - Nix, Shell, YAML, and CI base checks: `nix fmt -- --fail-on-change` (with `perltidy`), `statix`, `deadnix --fail`, `check-nixf.sh`, `flake-checker`, `shellcheck --severity=style`, `yamllint -s`, `betterleaks dir . --redact`, `gitlab-ci` schema, `actionlint`, and `zizmor --persona=pedantic`.
+   - Static Perl checks: Run `perl -Ilib -wc` on all `.pm`, `.pl`, and `.t` files. Run `perlcritic --profile .perlcriticrc` at severity 3 with `Community` and `Pulp` policies (compatible with `use v5.40;`, signatures, and `module_true`). Run `podchecker -warnings` in `distribution` mode, plus `xt/` author tests (`Test::Pod`, `Test::Pod::Coverage`, `Test::Vars`).
+   - Hooks in `scripts/verify.d/lint/*.sh`.
+2. **`--unit`**:
+   - Runs the `t/` test suite with `yath test -Ilib -q` (`Test2::Harness` + `Test2::V0`), and falls back to `prove -lr` if needed. This suite includes seeded deterministic property tests (`t/02-property.t`) and `Type::Tiny` / `Type::Params` contract assertions.
+   - Hooks in `scripts/verify.d/unit/*.sh`.
+3. **`--security`**:
+   - `perlcritic --profile .perlcriticrc --theme security --severity 5` (CERT Perl rules: blocks `eval "$str"`, 2-argument `open`, backticks, `no strict`, and unchecked system calls).
+   - `semgrep` with `policy/semgrep-*.yml` (`generic`/regex rules that catch dangerous Perl patterns, `Taint::Runtime`, `eval`, 2-arg `open`, and string-form `system`).
+   - `cpan-audit deps .` (CVE audit on `cpanfile` through `CPANSA::DB`).
+   - `conftest test --policy policy` on `META.json` (in `distribution` mode) and config files.
+   - CycloneDX SBOM creation (`cdxgen -t perl -o sbom-perl.cdx.json .` or `trivy fs --format cyclonedx`) and `trivy fs` (secrets, vulnerabilities, misconfigurations).
+   - Hooks in `scripts/verify.d/security/*.sh`.
+4. **`--deep`** (alias `--coverage`):
+   - Measures coverage with `Devel::Cover` (`HARNESS_PERL_SWITCHES=-MDevel::Cover=-silent,1,+ignore,^t/,+ignore,^xt/ prove -lr t`) and `cover -report json`. Then `scripts/check-coverage.pl` checks strict thresholds (statement ≥ `min_coverage_stmt`%, branch ≥ `min_coverage_branch`%).
+   - Runs `Perl::MinimumVersion` on `lib/` and `script/`.
+   - Hooks in `scripts/verify.d/deep/*.sh`.
+5. **`--all`**: Runs `--lint`, `--unit`, `--security`, and `--deep`.
 
-## 5. Paquets Nix vérifiés (`nixos-unstable`)
+## 5. Checked Nix Packages (`nixos-unstable`)
 
-- `00-harness.nix` : socle commun (18 outils vérifiés).
-- `10-perl.nix` : `pkgs.perl.withPackages (ps: [ ps.PerlTidy ps.PerlCritic ps.PerlCriticCommunity ps.PerlCriticPulp ps.Test2Suite ps.Test2Harness ps.DevelCover ps.CPANAudit ps.PerlMinimumVersion ps.TestMinimumVersion ps.TestPod ps.TestPodCoverage ps.TestVars ps.TestWarnings ps.TestFatal ps.TestDeep ps.TypeTiny ps.ModuleBuildTiny ps.ModuleCPANfile ps.DevelNYTProf ] ++ lib.optionals (ps ? PerlCriticTooMuchCode) [ ps.PerlCriticTooMuchCode ] ++ cfg.perl.extraPackages ps)` + `pkgs.perlnavigator`, `pkgs.cdxgen`.
-- `treefmt` : `programs.nixfmt` (`strict = true`), `programs.shfmt`, `programs.taplo`, `programs.perltidy` (configuré avec `--profile=.perltidyrc`).
+- `00-harness.nix`: Common base (18 checked tools).
+- `10-perl.nix`: `pkgs.perl.withPackages (ps: [ ps.PerlTidy ps.PerlCritic ps.PerlCriticCommunity ps.PerlCriticPulp ps.Test2Suite ps.Test2Harness ps.DevelCover ps.CPANAudit ps.PerlMinimumVersion ps.TestMinimumVersion ps.TestPod ps.TestPodCoverage ps.TestVars ps.TestWarnings ps.TestFatal ps.TestDeep ps.TypeTiny ps.ModuleBuildTiny ps.ModuleCPANfile ps.DevelNYTProf ] ++ lib.optionals (ps ? PerlCriticTooMuchCode) [ ps.PerlCriticTooMuchCode ] ++ cfg.perl.extraPackages ps)`, plus `pkgs.perlnavigator` and `pkgs.cdxgen`.
+- `treefmt`: `programs.nixfmt` (`strict = true`), `programs.shfmt`, `programs.taplo`, and `programs.perltidy` (with `--profile=.perltidyrc`).
 
-## 6. Plan de tests et validation (`tests/test_template.py`)
+## 6. Test and Validation Plan (`tests/test_template.py`)
 
-1. Rendu `distribution` (`ci_provider=both`, `module_name=Demo::Core`) et vérification complète (`Build.PL`, `META.json`, `lib/Demo/Core.pm`, `xt/`).
-2. Rendu `script` (`ci_provider=none`) et vérification de `script/*.pl`, absence de `Build.PL` / `META.json` / CI.
-3. Rendu `include_starter_code=false`.
-4. **Test de superposition 2 couches** (`template-base` + `template-perl`, zéro conflit).
-5. **Test d'héritage 3 couches** : ajout simulé d'un enfant (`nix/parts/20-mojo.nix` ajoutant un module CPAN via `harness.perl.extraPackages`, `scripts/verify.d/lint/50-mojo.sh`, `policy/mojo.rego`, `.agents/stack-mojo.md`, `.gitignore.d/20-mojo.ignore`) + exécution réelle `nix flake update`, `nix flake check`, `./scripts/verify-perl.sh --lint`, `--unit`, `--security`, `--deep`.
+1. Render `distribution` (`ci_provider=both`, `module_name=Demo::Core`) and check all outputs (`Build.PL`, `META.json`, `lib/Demo/Core.pm`, `xt/`).
+2. Render `script` (`ci_provider=none`) and check `script/*.pl`, plus the absence of `Build.PL`, `META.json`, and CI files.
+3. Render with `include_starter_code=false`.
+4. **2-layer overlay test**: Apply `template-base` and `template-perl` with zero conflicts.
+5. **3-layer inheritance test**: Add a simulated child layer (`nix/parts/20-mojo.nix` that adds a CPAN module through `harness.perl.extraPackages`, `scripts/verify.d/lint/50-mojo.sh`, `policy/mojo.rego`, `.agents/stack-mojo.md`, and `.gitignore.d/20-mojo.ignore`). Then run `nix flake update`, `nix flake check`, and `./scripts/verify-perl.sh` with `--lint`, `--unit`, `--security`, and `--deep`.
