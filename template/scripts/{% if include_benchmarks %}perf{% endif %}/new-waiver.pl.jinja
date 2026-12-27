@@ -1,0 +1,177 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Path     qw(make_path);
+use File::Spec;
+use Getopt::Long   qw(GetOptionsFromArray);
+use POSIX          qw(strftime);
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::PerfPolicy qw(
+    is_valid_fq_policy
+    load_json_file
+    non_waivable_policies
+    write_json_file
+);
+
+my $RECORDS_PATH   = 'bench/records.json';
+my $MIN_REASON_LEN = 20;
+
+sub _next_id ($waivers) {
+    my $max = 0;
+    for my $w ( @{$waivers} ) {
+        if ( ( $w->{id} // q{} ) =~ /\A PW-([0-9]+) \z/msx && $1 > $max ) {
+            $max = 0 + $1;
+        }
+    }
+    return sprintf 'PW-%03d', $max + 1;
+}
+
+sub _parse_opts (@argv) {
+    my %opts;
+    my $ok = GetOptionsFromArray(
+        \@argv,
+        'function=s'   => \$opts{function},
+        'file=s'       => \$opts{file},
+        'rules=s'      => \$opts{rules},
+        'metric=s'     => \$opts{metric},
+        'bench-case=s' => \$opts{bench_case},
+        'reason=s'     => \$opts{reason},
+        'id=s'         => \$opts{id},
+    );
+    if ( !$ok ) {
+        croak "Usage: $0 --function Mod::fn --file lib/... --rules Cat::Policy[,..] "
+            . "--metric throughput|cycles|ram --bench-case file/case --reason \"...\" [--id PW-NNN]";
+    }
+    for my $req (qw(function file rules metric bench_case reason)) {
+        if ( !defined $opts{$req} || $opts{$req} eq q{} ) {
+            croak "Missing required option --$req";
+        }
+    }
+    if ( $opts{metric} !~ /\A (?: throughput | cycles | ram ) \z/msx ) {
+        croak "Invalid --metric '$opts{metric}' (expected throughput, cycles, or ram)";
+    }
+    if ( length( $opts{reason} ) < $MIN_REASON_LEN ) {
+        croak "--reason must be at least $MIN_REASON_LEN characters";
+    }
+    return \%opts;
+}
+
+sub _write_fuzz_skeleton ( $opts, $id ) {
+    my ( $mod, $fn ) = $opts->{function} =~ /\A (.+) :: ([^:]+) \z/msx;
+    croak "Invalid --function '$opts{function}' (expected Module::func)" unless defined $mod;
+    make_path('xt/fuzz') if !-d 'xt/fuzz';
+    my $slug = $fn;
+    $slug =~ s/_/-/gmsx;
+    my $path = "xt/fuzz/${id}-${slug}.t";
+    if ( -e $path ) {
+        croak "Fuzz test already exists: $path";
+    }
+    my $content = <<"EOF";
+#!/usr/bin/env perl
+
+# Differential fuzz test for performance waiver $id ($opts->{function}).
+
+use {{ min_perl_version }};
+use utf8;
+
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use Test2::V0;
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );
+
+use Local::Fuzz qw(edge_values fuzz_differential gen_int gen_string pick);
+
+use $mod qw($fn);
+
+my \@EDGES = edge_values();
+
+sub reference_impl (\$input) {
+    # TODO: replace with the lint-clean reference implementation.
+    return $fn(\$input);
+}
+
+fuzz_differential(
+    name      => '$id $opts->{function}',
+    reference => \\&reference_impl,
+    candidate => sub (\$input) { return $fn(\$input); },
+    generator => sub (\$i) {
+        if ( \$i < scalar \@EDGES ) {
+            return \$EDGES[\$i];
+        }
+        return pick( gen_int( -100, 100_000 ), gen_string(64) );
+    },
+);
+
+done_testing;
+EOF
+    open my $fh, '>:encoding(UTF-8)', $path;
+    print {$fh} $content;
+    close $fh;
+    return $path;
+}
+
+sub main (@argv) {
+    binmode STDOUT, ':encoding(UTF-8)';
+
+    my $opts    = _parse_opts(@argv);
+    my @rules   = grep { $_ ne q{} } split /\s*,\s*/msx, $opts->{rules};
+    my $blocked = non_waivable_policies('.perlcriticrc');
+    for my $rule (@rules) {
+        if ( !is_valid_fq_policy($rule) ) {
+            croak "Rule '$rule' must be fully qualified (Category::PolicyName)";
+        }
+        if ( $blocked->{$rule} ) {
+            croak "Refusing waiver: '$rule' is non-waivable ($blocked->{$rule})";
+        }
+    }
+
+    my $records = load_json_file($RECORDS_PATH);
+    my $waivers = $records->{waivers} // [];
+    my $id      = $opts->{id} // _next_id($waivers);
+    if ( $id !~ /\A PW-[0-9]{3,} \z/msx ) {
+        croak "Invalid --id '$id' (expected PW-NNN)";
+    }
+    for my $existing ( @{$waivers} ) {
+        if ( ( $existing->{id} // q{} ) eq $id ) {
+            croak "Waiver id $id already exists";
+        }
+    }
+
+    my $fuzz_path = _write_fuzz_skeleton( $opts, $id );
+    my $today     = strftime( '%Y-%m-%d', gmtime );
+    push @{$waivers},
+        {
+        id         => $id,
+        file       => $opts->{file},
+        function   => $opts->{function},
+        rules      => \@rules,
+        reason     => $opts->{reason},
+        metric     => $opts->{metric},
+        bench_case => $opts->{bench_case},
+        fuzz_test  => $fuzz_path,
+        created    => $today,
+        };
+    $records->{waivers} = $waivers;
+    write_json_file( $RECORDS_PATH, $records );
+
+    my $rule_list = join ', ', @rules;
+    say "Created waiver $id in $RECORDS_PATH and $fuzz_path";
+    say 'Checklist:';
+    say "  1. Rename variants of '$opts->{bench_case}' to 'baseline' and 'optimized'.";
+    say "  2. In $opts->{file}, add:";
+    say "       # PERF-WAIVER($id): $opts->{reason}";
+    say "       <code line>  ## no critic ($rule_list) PERF-WAIVER($id)";
+    say "  3. Implement the lint-clean reference inside $fuzz_path.";
+    say '  4. Run: ./scripts/verify-perl.sh --lint && ./scripts/verify-perl.sh --deep && ./scripts/verify-perl.sh --perf';
+    return 0;
+}
+
+exit main(@ARGV) unless caller;

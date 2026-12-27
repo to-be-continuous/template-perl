@@ -1,0 +1,169 @@
+package Local::Fuzz;
+
+use {{ min_perl_version }};
+use utf8;
+
+use Carp         qw(croak);
+use Data::Dumper ();
+use Exporter     qw(import);
+use JSON::PP     ();
+use Test2::API   qw(context);
+
+our $VERSION   = '0.1.0';
+our @EXPORT_OK = qw(edge_values fuzz_differential gen_int gen_string pick);
+
+my $DEFAULT_ITERS = 10_000;
+my $DEFAULT_ALPHA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ';
+my $INT_SHIFT_31  = 2**31;
+my $INT_SHIFT_63  = 2**63;
+
+sub edge_values () {
+    return (
+        undef,
+        q{},
+        q{ },
+        "\t\n",
+        '0',
+        '-1',
+        '00',
+        '1e3',
+        '0x10',
+        $INT_SHIFT_31,
+        $INT_SHIFT_63,
+        -0.0,
+        'a' x 10_000,
+        "\x{0}",
+        "caf\x{e9}",
+        "e\x{301}",
+        "\x{202e}abc",
+        "\x{1F600}",
+        [],
+        {},
+        \'x',
+    );
+}
+
+sub gen_int ( $lo, $hi ) {
+    my $span = ( $hi - $lo ) + 1;
+    return $lo + int( rand($span) );
+}
+
+sub gen_string ( $maxlen, $alphabet = $DEFAULT_ALPHA ) {
+    my $len  = int( rand( $maxlen + 1 ) );
+    my $alen = length $alphabet;
+    my $out  = q{};
+    for ( 1 .. $len ) {
+        $out .= substr $alphabet, int( rand($alen) ), 1;
+    }
+    return $out;
+}
+
+sub pick (@list) {
+    croak 'pick() requires at least one item' if !@list;
+    return $list[ int( rand( scalar @list ) ) ];
+}
+
+sub _capture_outcome ( $code, $input, $encoder ) {
+    my $outcome;
+    try {
+        my $result = $code->($input);
+        $outcome = [ 'lives', $encoder->encode($result) ];
+    } catch ($err) {
+        $outcome = [ 'dies', q{} ];
+    }
+    return $outcome;
+}
+
+sub _format_input ($input) {
+    my $dumper = Data::Dumper->new( [$input] );
+    $dumper->Terse(1)->Sortkeys(1)->Useqq(1)->Indent(0);
+    return $dumper->Dump;
+}
+
+sub fuzz_differential (%args) {
+    my $name      = $args{name}      // croak 'fuzz_differential requires name';
+    my $reference = $args{reference} // croak 'fuzz_differential requires reference';
+    my $candidate = $args{candidate} // croak 'fuzz_differential requires candidate';
+    my $generator = $args{generator} // croak 'fuzz_differential requires generator';
+    my $iters     = $args{iterations} // $ENV{FUZZ_ITERATIONS} // $DEFAULT_ITERS;
+    my $seed      = $ENV{FUZZ_SEED} // ( time ^ $$ );
+
+    srand($seed);
+    my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);
+    my $ctx     = context();
+    $ctx->note("fuzz name='$name' seed=$seed iterations=$iters");
+
+    for my $i ( 0 .. $iters - 1 ) {
+        my $input = $generator->($i);
+        my $ref   = _capture_outcome( $reference, $input, $encoder );
+        my $cand  = _capture_outcome( $candidate, $input, $encoder );
+        if ( $ref->[0] ne $cand->[0] || $ref->[1] ne $cand->[1] ) {
+            my $shown = _format_input($input);
+            $ctx->ok(
+                0,
+                "$name matched reference",
+                "seed=$seed iteration=$i input=$shown",
+                "expected=$ref->[0] $ref->[1]",
+                "actual=$cand->[0] $cand->[1]",
+            );
+            $ctx->release;
+            return 0;
+        }
+    }
+
+    $ctx->ok( 1, "$name matched reference ($iters iterations, seed=$seed)" );
+    $ctx->release;
+    return 1;
+}
+
+__END__
+
+=encoding UTF-8
+
+=head1 NAME
+
+Local::Fuzz - Core-only differential property fuzzer for Test2
+
+=head1 SYNOPSIS
+
+    use Local::Fuzz qw(edge_values fuzz_differential gen_int gen_string pick);
+
+    fuzz_differential(
+        name      => 'normalize_port',
+        reference => \&ref_normalize_port,
+        candidate => \&normalize_port,
+        generator => sub ($i) { ... },
+    );
+
+=head1 DESCRIPTION
+
+Runs seeded differential tests comparing a candidate implementation against a
+lint-clean reference. Outcomes are compared as C<[lives|dies, canonical_json]>
+so die message text may differ while behavior must stay identical.
+
+Replay any failure by setting C<FUZZ_SEED> and C<FUZZ_ITERATIONS>.
+
+=head1 FUNCTIONS
+
+=head2 edge_values
+
+Returns a fixed corpus of boundary, Unicode, huge-string, and reference inputs.
+
+=head2 gen_int
+
+Returns a random integer in C<[$lo, $hi]>.
+
+=head2 gen_string
+
+Returns a random string of length C<0..$maxlen> drawn from C<$alphabet>.
+
+=head2 pick
+
+Returns one random element from the provided list.
+
+=head2 fuzz_differential
+
+Runs C<iterations> (default C<$ENV{FUZZ_ITERATIONS} // 10_000>) differential
+checks and emits a single C<Test2> assertion with reproducible seed diagnostics.
+
+=cut

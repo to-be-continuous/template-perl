@@ -1,0 +1,56 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use Test2::V0;
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );
+
+use Local::Fuzz qw(edge_values fuzz_differential gen_int gen_string pick);
+
+use {{ module_name }} qw(normalize_port);
+
+my @EDGES = edge_values();
+
+sub ref_normalize_port ($raw_port) {
+    if ( !defined $raw_port || ref $raw_port ne q{} ) {
+        croak 'invalid port type';
+    }
+    if ( $raw_port !~ /\A [0-9]+ \z/msx ) {
+        croak 'port must contain digits only';
+    }
+    my $num = 0 + $raw_port;
+    if ( $num < 1 || $num > 65_535 ) {
+        croak 'port out of range';
+    }
+    return $num;
+}
+
+fuzz_differential(
+    name      => 'normalize_port',
+    reference => \&ref_normalize_port,
+    candidate => \&normalize_port,
+    generator => sub ($i) {
+        if ( $i < scalar @EDGES ) {
+            return $EDGES[$i];
+        }
+        my $bucket = $i % 4;
+        if ( $bucket == 0 ) {
+            return gen_int( -10, 70_000 );
+        }
+        if ( $bucket == 1 ) {
+            my $pad = pick( q{}, q{ }, "\t", "\n" );
+            return $pad . gen_int( -5, 70_000 ) . $pad;
+        }
+        if ( $bucket == 2 ) {
+            return gen_string( 12, '0123456789+-_. eExX' );
+        }
+        return gen_string(24);
+    },
+);
+
+done_testing;
