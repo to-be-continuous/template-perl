@@ -7,7 +7,8 @@ use Carp    qw(croak);
 use FindBin qw($RealBin);
 use lib "$RealBin/lib", "$RealBin/../lib";
 
-use Local::Bench    qw(run_suite);
+use Local::Bench qw(run_suite);
+
 use {{ module_name }} qw(clamp_score format_greeting normalize_port);
 
 sub bare_normalize_port ($raw_port) {

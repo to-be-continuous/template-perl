@@ -8,7 +8,7 @@ use Test2::V0;
 
 use {{ module_name }} qw(clamp_score format_greeting normalize_port);
 
-my $MAX_INC_MODULES = {{ perf_max_startup_modules }};
+my $MAX_INC_MODULES  = {{ perf_max_startup_modules }};
 my $MAX_SAMPLE_BYTES = 1024;
 
 subtest 'startup %INC module count stays within budget' => sub {
@@ -20,10 +20,7 @@ subtest 'startup %INC module count stays within budget' => sub {
 
     like( $out, qr/\A [0-9]+ \z/msx, 'probe returned numeric module count' );
     my $count = 0 + $out;
-    ok(
-        $count <= $MAX_INC_MODULES,
-        "loaded $count modules (budget <= $MAX_INC_MODULES)"
-    );
+    ok( $count <= $MAX_INC_MODULES, "loaded $count modules (budget <= $MAX_INC_MODULES)" );
 };
 
 subtest 'sample return values stay within Devel::Size budget' => sub {
@@ -33,10 +30,8 @@ subtest 'sample return values stay within Devel::Size budget' => sub {
         greeting => format_greeting('Ada'),
     };
     my $bytes = total_size($sample);
-    ok(
-        $bytes <= $MAX_SAMPLE_BYTES,
-        "sample payload is $bytes bytes (budget <= $MAX_SAMPLE_BYTES bytes)"
-    );
+    ok( $bytes <= $MAX_SAMPLE_BYTES,
+        "sample payload is $bytes bytes (budget <= $MAX_SAMPLE_BYTES bytes)" );
 };
 
 done_testing;

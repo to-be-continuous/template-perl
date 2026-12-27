@@ -2,9 +2,9 @@
 
 use {{ min_perl_version }};
 use utf8;
-use Carp        qw(croak);
-use IPC::Open3  qw(open3);
-use Symbol      qw(gensym);
+use Carp       qw(croak);
+use IPC::Open3 qw(open3);
+use Symbol     qw(gensym);
 use Test2::V0;
 use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
@@ -26,11 +26,14 @@ sub capture_re_debug ($source) {
     my $err = gensym;
     my $pid = open3( my $in, my $out, $err, $^X, '-Mre=debug', '-e', $source );
     close $in or croak "Failed to close child stdin: $!";
-    my $stdout = do { local $/ = undef; <$out> } // q{};
-    my $stderr = do { local $/ = undef; <$err> } // q{};
+    my $stdout = do { local $/ = undef; <$out> }
+        // q{};
+    my $stderr = do { local $/ = undef; <$err> }
+        // q{};
     close $out or croak "Failed to close child stdout: $!";
     close $err or croak "Failed to close child stderr: $!";
     waitpid $pid, 0;
+
     if ( $? != 0 ) {
         croak "re=debug probe exited with status $? for: $source";
     }
@@ -55,7 +58,8 @@ for my $entry (@PATTERNS) {
         ok( !$matched, "$name rejects adversarial input" );
         ok(
             $elapsed < $entry->{max_seconds},
-            sprintf '%s finished in %.6fs (< %.3fs)', $name, $elapsed, $entry->{max_seconds}
+            sprintf '%s finished in %.6fs (< %.3fs)',
+            $name, $elapsed, $entry->{max_seconds}
         );
     };
 }

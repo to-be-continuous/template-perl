@@ -130,10 +130,10 @@ sub evaluate_cycles ( $base_cycles, $head_cycles, $gate, $max_pct ) {
     my @rows;
     my $failed = 0;
     for my $key ( sort keys %{$head_cycles} ) {
-        my $h      = $head_cycles->{$key};
-        my $b      = $base_cycles->{$key};
-        my $h_cyc  = 0 + ( $h->{est_cycles} // 0 );
-        my $h_ir   = 0 + ( $h->{Ir}         // 0 );
+        my $h       = $head_cycles->{$key};
+        my $b       = $base_cycles->{$key};
+        my $h_cyc   = 0 + ( $h->{est_cycles} // 0 );
+        my $h_ir    = 0 + ( $h->{Ir}         // 0 );
         my $verdict = 'ok';
         my ( $b_cyc, $delta_pct );
 
@@ -154,14 +154,15 @@ sub evaluate_cycles ( $base_cycles, $head_cycles, $gate, $max_pct ) {
             }
         }
 
-        push @rows, {
+        push @rows,
+            {
             key             => $key,
             base_est_cycles => $b_cyc,
             head_est_cycles => $h_cyc,
             head_ir         => $h_ir,
             delta_pct       => $delta_pct,
             verdict         => $verdict,
-        };
+            };
     }
     return ( \@rows, $failed );
 }
@@ -201,12 +202,12 @@ sub evaluate_wall ( $base_wall, $head_wall, $gate, $max_pct ) {
             $delta_pct = pct_change( $b_med, $h_med );
             ( $p_val, $cliff ) = mann_whitney_u( \@b_samp, \@h_samp );
             my $row_fail = 0;
-            ( $verdict, $row_fail ) =
-                _classify_wall( $delta_pct, $p_val, $cliff, $gate, $max_pct );
+            ( $verdict, $row_fail ) = _classify_wall( $delta_pct, $p_val, $cliff, $gate, $max_pct );
             $failed = 1 if $row_fail;
         }
 
-        push @rows, {
+        push @rows,
+            {
             key          => $key,
             base_med_ns  => $b_med,
             head_med_ns  => $h_med,
@@ -214,7 +215,7 @@ sub evaluate_wall ( $base_wall, $head_wall, $gate, $max_pct ) {
             p_value      => $p_val,
             cliffs_delta => $cliff,
             verdict      => $verdict,
-        };
+            };
     }
     return ( \@rows, $failed );
 }
@@ -228,25 +229,25 @@ sub build_markdown ( $gate, $max_cyc, $max_wall, $cyc_rows, $wall_rows, $failed 
     my $md     = "## Perl Performance Report — $status\n\n";
     $md .= "- Gate: `$gate` (cycles max: `+${max_cyc}%`, wall-time max: `+${max_wall}%`, "
         . "p < $ALPHA_P_VALUE, |Cliff's δ| >= $MIN_CLIFFS_DELTA)\n\n";
-    $md .= "| Case | Base est_cycles | Head est_cycles | Δ% | Base med (ns) | Head med (ns) | Δ% | p | δ | Verdict |\n";
+    $md .=
+        "| Case | Base est_cycles | Head est_cycles | Δ% | Base med (ns) | Head med (ns) | Δ% | p | δ | Verdict |\n";
     $md .= "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n";
 
     for my $r ( @{$cyc_rows} ) {
         $md .= sprintf "| `%s` (cycles, Ir=%s) | %s | %s | %s | — | — | — | — | — | %s |\n",
             $r->{key},
-            fmt_num( $r->{head_ir}, '%.0f' ),
+            fmt_num( $r->{head_ir},         '%.0f' ),
             fmt_num( $r->{base_est_cycles}, '%.0f' ),
             fmt_num( $r->{head_est_cycles}, '%.0f' ),
-            fmt_num( $r->{delta_pct}, '%+.2f%%' ),
+            fmt_num( $r->{delta_pct},       '%+.2f%%' ),
             $r->{verdict};
     }
     for my $r ( @{$wall_rows} ) {
-        $md .= sprintf "| `%s` (wall) | — | — | — | %s | %s | %s | %s | %s | %s |\n",
-            $r->{key},
-            fmt_num( $r->{base_med_ns}, '%.1f' ),
-            fmt_num( $r->{head_med_ns}, '%.1f' ),
-            fmt_num( $r->{delta_pct}, '%+.2f%%' ),
-            fmt_num( $r->{p_value}, '%.4f' ),
+        $md .= sprintf "| `%s` (wall) | — | — | — | %s | %s | %s | %s | %s | %s |\n", $r->{key},
+            fmt_num( $r->{base_med_ns},  '%.1f' ),
+            fmt_num( $r->{head_med_ns},  '%.1f' ),
+            fmt_num( $r->{delta_pct},    '%+.2f%%' ),
+            fmt_num( $r->{p_value},      '%.4f' ),
             fmt_num( $r->{cliffs_delta}, '%+.3f' ),
             $r->{verdict};
     }
@@ -267,7 +268,8 @@ sub main (@argv) {
         'out-dir=s'        => \$out_dir,
     );
     if ( !$ok || scalar @argv != 2 ) {
-        croak "Usage: $0 BASE_DIR HEAD_DIR [--gate both|cycles|walltime|report] [--max-cycles-pct N] [--max-wall-pct N] [--out-dir DIR]";
+        croak
+            "Usage: $0 BASE_DIR HEAD_DIR [--gate both|cycles|walltime|report] [--max-cycles-pct N] [--max-wall-pct N] [--out-dir DIR]";
     }
     if ( $gate !~ /\A (?: both | cycles | walltime | report ) \z/msx ) {
         croak "Invalid --gate value: $gate";
@@ -289,14 +291,14 @@ sub main (@argv) {
 
     my $encoder = JSON::PP->new->canonical(1)->pretty(1);
     my $summary = {
-        gate                 => $gate,
-        max_cycles_pct       => 0.0 + $max_cyc,
-        max_wall_pct         => 0.0 + $max_wall,
-        alpha_p_value        => $ALPHA_P_VALUE,
-        min_cliffs_delta     => $MIN_CLIFFS_DELTA,
-        failed               => $failed ? JSON::PP::true : JSON::PP::false,
-        cycles               => $cyc_rows,
-        walltime             => $wall_rows,
+        gate             => $gate,
+        max_cycles_pct   => 0.0 + $max_cyc,
+        max_wall_pct     => 0.0 + $max_wall,
+        alpha_p_value    => $ALPHA_P_VALUE,
+        min_cliffs_delta => $MIN_CLIFFS_DELTA,
+        failed           => $failed ? JSON::PP::true : JSON::PP::false,
+        cycles           => $cyc_rows,
+        walltime         => $wall_rows,
     };
     write_text( "$out_dir/summary.json", $encoder->encode($summary) );
     my $md = build_markdown( $gate, $max_cyc, $max_wall, $cyc_rows, $wall_rows, $failed );

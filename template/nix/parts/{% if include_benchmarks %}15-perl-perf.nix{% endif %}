@@ -1,19 +1,17 @@
 {
-  perSystem =
-    { pkgs, ... }:
-    {
-      harness = {
-        perl.extraPackages = [
-          (ps: [
-            ps.DevelSize
-            ps.TestLeakTrace
-          ])
-        ];
+  perSystem = { pkgs, ... }: {
+    harness = {
+      perl.extraPackages = [
+        (ps: [
+          ps.DevelSize
+          ps.TestLeakTrace
+        ])
+      ];
 
-        packages = [
-          pkgs.hyperfine
-          pkgs.valgrind
-        ];
-      };
+      packages = [
+        pkgs.hyperfine
+        pkgs.valgrind
+      ];
     };
+  };
 }
