@@ -124,6 +124,9 @@ def assert_distribution_both_layout(root: Path) -> None:
         "README.md",
         "bench/01-core.pl",
         "bench/lib/Local/Bench.pm",
+        "bench/lib/Local/BenchStats.pm",
+        "bench/lib/Local/PerfPolicy.pm",
+        "bench/records.json",
         "cpanfile",
         "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
@@ -136,12 +139,17 @@ def assert_distribution_both_layout(root: Path) -> None:
         "scripts/check-coverage.pl",
         "scripts/check-nixf.sh",
         "scripts/perf/ab-compare.sh",
+        "scripts/perf/check-records.pl",
         "scripts/perf/compare-bench.pl",
         "scripts/perf/count-cycles.sh",
+        "scripts/perf/new-function.pl",
+        "scripts/perf/new-waiver.pl",
         "scripts/perf/parse-cachegrind.pl",
         "scripts/perf/profile.sh",
+        "scripts/perf/record-history.pl",
         "scripts/perf/run-bench.sh",
         "scripts/perf/startup.sh",
+        "scripts/perf/verify-waivers.pl",
         "scripts/verify-perl.sh",
         "scripts/verify.d/deep/.gitkeep",
         "scripts/verify.d/lint/.gitkeep",
@@ -155,6 +163,8 @@ def assert_distribution_both_layout(root: Path) -> None:
         "xt/author-pod.t",
         "xt/author-pod-coverage.t",
         "xt/author-vars.t",
+        "xt/fuzz/00-normalize-port.t",
+        "xt/lib/Local/Fuzz.pm",
         "xt/perf/01-leaks.t",
         "xt/perf/02-regex-invariants.t",
         "xt/perf/03-footprint.t",
@@ -167,12 +177,17 @@ def assert_distribution_both_layout(root: Path) -> None:
         "scripts/check-nixf.sh",
         "scripts/check-coverage.pl",
         "scripts/perf/ab-compare.sh",
+        "scripts/perf/check-records.pl",
         "scripts/perf/compare-bench.pl",
         "scripts/perf/count-cycles.sh",
+        "scripts/perf/new-function.pl",
+        "scripts/perf/new-waiver.pl",
         "scripts/perf/parse-cachegrind.pl",
         "scripts/perf/profile.sh",
+        "scripts/perf/record-history.pl",
         "scripts/perf/run-bench.sh",
         "scripts/perf/startup.sh",
+        "scripts/perf/verify-waivers.pl",
     ):
         assert os.access(root / exe, os.X_OK), f"{exe} is not executable"
     assert_no_template_base_collisions(root)
@@ -189,6 +204,9 @@ def assert_script_none_layout(root: Path) -> None:
         "cpanfile",
         "bench/01-core.pl",
         "bench/lib/Local/Bench.pm",
+        "bench/lib/Local/BenchStats.pm",
+        "bench/lib/Local/PerfPolicy.pm",
+        "bench/records.json",
         "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
         "lib/Demo/Tool.pm",
@@ -201,18 +219,25 @@ def assert_script_none_layout(root: Path) -> None:
         "scripts/check-coverage.pl",
         "scripts/check-nixf.sh",
         "scripts/perf/ab-compare.sh",
+        "scripts/perf/check-records.pl",
         "scripts/perf/compare-bench.pl",
         "scripts/perf/count-cycles.sh",
+        "scripts/perf/new-function.pl",
+        "scripts/perf/new-waiver.pl",
         "scripts/perf/parse-cachegrind.pl",
         "scripts/perf/profile.sh",
+        "scripts/perf/record-history.pl",
         "scripts/perf/run-bench.sh",
         "scripts/perf/startup.sh",
+        "scripts/perf/verify-waivers.pl",
         "scripts/verify-perl.sh",
         "scripts/verify.d/perf/.gitkeep",
         "t/00-compile.t",
         "t/01-basic.t",
         "t/02-property.t",
         "xt/author-vars.t",
+        "xt/fuzz/00-normalize-port.t",
+        "xt/lib/Local/Fuzz.pm",
         "xt/perf/01-leaks.t",
         "xt/perf/02-regex-invariants.t",
         "xt/perf/03-footprint.t",
@@ -255,6 +280,9 @@ def assert_distribution_no_starter_gitlab_layout(root: Path) -> None:
         "Build.PL",
         "META.json",
         "bench/lib/Local/Bench.pm",
+        "bench/lib/Local/BenchStats.pm",
+        "bench/lib/Local/PerfPolicy.pm",
+        "bench/records.json",
         "cpanfile",
         "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
@@ -264,16 +292,25 @@ def assert_distribution_no_starter_gitlab_layout(root: Path) -> None:
         "policy/perl.rego",
         "policy/semgrep-perl.yml",
         "scripts/perf/ab-compare.sh",
+        "scripts/perf/check-records.pl",
+        "scripts/perf/new-function.pl",
+        "scripts/perf/new-waiver.pl",
+        "scripts/perf/record-history.pl",
+        "scripts/perf/verify-waivers.pl",
         "scripts/verify-perl.sh",
         "xt/author-pod.t",
         "xt/author-pod-coverage.t",
         "xt/author-vars.t",
+        "xt/lib/Local/Fuzz.pm",
         "xt/perf/02-regex-invariants.t",
     ]
     for rel in required:
         assert (root / rel).is_file(), f"Missing no-starter file: {rel}"
     assert not (root / "bench/01-core.pl").exists(), (
         "bench/01-core.pl must not exist when include_starter_code=false"
+    )
+    assert not (root / "xt/fuzz/00-normalize-port.t").exists(), (
+        "xt/fuzz/00-normalize-port.t must not exist when include_starter_code=false"
     )
     assert not (root / "xt/perf/01-leaks.t").exists(), (
         "xt/perf/01-leaks.t must not exist when include_starter_code=false"
@@ -296,6 +333,8 @@ def assert_no_benchmarks_layout(root: Path) -> None:
     """Verify Variant 4: distribution + include_benchmarks=false."""
     for absent in (
         "bench",
+        "xt/fuzz",
+        "xt/lib",
         "xt/perf",
         "scripts/perf",
         "docs/PERFORMANCE_WORKFLOW.md",
@@ -361,6 +400,160 @@ def run_compare_bench_fixtures(nix_project_dir: Path, tmp_path: Path) -> None:
         ],
         cwd=nix_project_dir,
     )
+
+
+def run_record_history_fixtures(nix_project_dir: Path, tmp_path: Path) -> None:
+    """Test record-history.pl append and trend report generation."""
+    perf_dir = tmp_path / "hist-perf"
+    perf_dir.mkdir(parents=True, exist_ok=True)
+    history = perf_dir / "history.jsonl"
+    report = perf_dir / "REPORT.md"
+    (perf_dir / "cycles.json").write_text(
+        json.dumps({"01-core/normalize_port": {"Ir": 1000, "est_cycles": 1200}}),
+        encoding="utf-8",
+    )
+    (perf_dir / "bench-core.json").write_text(
+        json.dumps({"suite": "core", "cases": {"normalize_port/typed": {"median_ns": 500.0}}}),
+        encoding="utf-8",
+    )
+    for _ in range(2):
+        run(
+            [
+                "nix", "develop", "--command", "./scripts/perf/record-history.pl",
+                "--history", str(history), "--append", "--perf-dir", str(perf_dir),
+            ],
+            cwd=nix_project_dir,
+        )
+    lines = [ln for ln in history.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(lines) == 2, f"Expected 2 history lines, got {len(lines)}"
+    run(
+        [
+            "nix", "develop", "--command", "./scripts/perf/record-history.pl",
+            "--history", str(history), "--report", str(report), "--perf-dir", str(perf_dir),
+        ],
+        cwd=nix_project_dir,
+    )
+    assert "Trend" in report.read_text(encoding="utf-8")
+
+
+def run_records_and_waiver_e2e(layered_dir: Path, tmp_path: Path) -> None:
+    """Test check-records.pl, new-function.pl, and RAM waiver pass/fail e2e."""
+    work = tmp_path / "demo-waiver-e2e"
+    shutil.copytree(layered_dir, work)
+    env = clean_env_for(["nix"])
+
+    def call_nix(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["nix", "develop", "--command", *args],
+            cwd=work, env=env, text=True, capture_output=True, check=False,
+        )
+
+    # (a) Missing record for newly exported slugify -> fail, then new-function.pl -> pass
+    core_pm = work / "lib/Demo/Core.pm"
+    core_text = core_pm.read_text(encoding="utf-8")
+    core_text = core_text.replace(
+        "qw(clamp_score format_greeting normalize_port);",
+        "qw(clamp_score format_greeting normalize_port slugify);",
+    )
+    core_text = core_text.replace(
+        "__END__",
+        "sub slugify ($text) {\n    return lc $text;\n}\n\n__END__",
+    )
+    core_pm.write_text(core_text, encoding="utf-8")
+    proc_missing = call_nix(["./scripts/perf/check-records.pl"])
+    assert proc_missing.returncode == 1, proc_missing.stdout + proc_missing.stderr
+    assert "new-function.pl" in proc_missing.stdout, proc_missing.stdout
+    run(["nix", "develop", "--command", "./scripts/perf/new-function.pl", "Demo::Core", "slugify"], cwd=work)
+    run(["nix", "develop", "--command", "./scripts/perf/check-records.pl"], cwd=work)
+
+    # (b) Non-waivable policy annotation -> check-records.pl must fail
+    bad_pm = work / "lib/Demo/BadWaiver.pm"
+    bad_pm.write_text(
+        "package Demo::BadWaiver;\nuse v5.40;\nuse utf8;\n"
+        "# PERF-WAIVER(PW-999): testing rejection of non-waivable security policy\n"
+        "my $x = 1;  ## no critic (TestingAndDebugging::RequireUseStrict) PERF-WAIVER(PW-999)\n"
+        "1;\n",
+        encoding="utf-8",
+    )
+    proc_bad = call_nix(["./scripts/perf/check-records.pl"])
+    assert proc_bad.returncode == 1, proc_bad.stdout + proc_bad.stderr
+    assert "non-waivable" in proc_bad.stdout, proc_bad.stdout
+    bad_pm.unlink()
+
+    # (c) RAM waiver positive (packed string vs arrayref) and negative (both arrayref)
+    packed_pm = work / "lib/Demo/Packed.pm"
+    packed_pm.write_text(
+        "package Demo::Packed;\nuse v5.40;\nuse utf8;\nuse Exporter qw(import);\n"
+        "our $VERSION = '0.1.0';\nour @EXPORT_OK = qw(pack_ids);\n"
+        "# PERF-WAIVER(PW-001): packed N* buffer shrinks 1000 ids by >10x RAM\n"
+        "sub pack_ids ( $a, $b, $c, $d, $e, $f ) {  ## no critic (Subroutines::ProhibitManyArgs) PERF-WAIVER(PW-001)\n"
+        "    return pack 'N*', 1 .. 1000;\n}\n1;\n",
+        encoding="utf-8",
+    )
+    bench_packed = work / "bench/02-packed.pl"
+    bench_packed.write_text(
+        "#!/usr/bin/env perl\n# perf:module Demo::Packed\nuse v5.40;\nuse utf8;\n"
+        "use Cwd qw(abs_path);\nuse File::Basename qw(dirname);\nuse File::Spec;\n"
+        "use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), 'lib' ),\n"
+        "    File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );\n"
+        "use Local::Bench qw(run_suite);\nuse Demo::Packed qw(pack_ids);\n"
+        "exit run_suite(\n    name => 'packed',\n    cases => {\n        pack_ids => {\n"
+        "            check => 0,\n            variants => {\n"
+        "                baseline  => sub { return [ 1 .. 1000 ]; },\n"
+        "                optimized => sub { return pack_ids( 1, 2, 3, 4, 5, 6 ); },\n"
+        "            },\n        },\n    },\n);\n",
+        encoding="utf-8",
+    )
+    fuzz_dir = work / "xt/fuzz"
+    fuzz_dir.mkdir(parents=True, exist_ok=True)
+    fuzz_file = fuzz_dir / "PW-001-pack-ids.t"
+    fuzz_file.write_text(
+        "#!/usr/bin/env perl\n# Waiver PW-001\nuse v5.40;\nuse utf8;\n"
+        "use Cwd qw(abs_path);\nuse File::Basename qw(dirname);\nuse File::Spec;\nuse Test2::V0;\n"
+        "use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );\n"
+        "use Local::Fuzz qw(fuzz_differential);\nuse Demo::Packed qw(pack_ids);\n"
+        "fuzz_differential(\n    name => 'PW-001 pack_ids', iterations => 5,\n"
+        "    reference => sub ($i) { return [ 1 .. 1000 ]; },\n"
+        "    candidate => sub ($i) { return [ unpack 'N*', pack_ids( 1, 2, 3, 4, 5, 6 ) ]; },\n"
+        "    generator => sub ($i) { return $i; },\n);\ndone_testing;\n",
+        encoding="utf-8",
+    )
+    records_path = work / "bench/records.json"
+    records = json.loads(records_path.read_text(encoding="utf-8"))
+    records["functions"]["Demo::Packed::pack_ids"] = {
+        "status": "tracked",
+        "bench": ["02-packed/pack_ids"],
+        "fuzz": ["xt/fuzz/PW-001-pack-ids.t"],
+        "notes": "",
+    }
+    records["waivers"].append(
+        {
+            "id": "PW-001",
+            "file": "lib/Demo/Packed.pm",
+            "function": "Demo::Packed::pack_ids",
+            "rules": ["Subroutines::ProhibitManyArgs"],
+            "reason": "Packed N* buffer shrinks 1000 ids by over 10x RAM",
+            "metric": "ram",
+            "bench_case": "02-packed/pack_ids",
+            "fuzz_test": "xt/fuzz/PW-001-pack-ids.t",
+            "created": "2026-12-27",
+        }
+    )
+    records_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+
+    run(["nix", "develop", "--command", "./scripts/perf/check-records.pl"], cwd=work)
+    run(["nix", "develop", "--command", "./scripts/perf/verify-waivers.pl"], cwd=work)
+
+    # Flip optimized to also return an arrayref -> ratio 1.0x < 1.5x -> must fail
+    packed_pm.write_text(
+        packed_pm.read_text(encoding="utf-8").replace(
+            "return pack 'N*', 1 .. 1000;", "return [ 1 .. 1000 ];"
+        ),
+        encoding="utf-8",
+    )
+    proc_ram_fail = call_nix(["./scripts/perf/verify-waivers.pl"])
+    assert proc_ram_fail.returncode == 1, proc_ram_fail.stdout + proc_ram_fail.stderr
+    assert "remove the waiver" in proc_ram_fail.stdout, proc_ram_fail.stdout
 
 
 def apply_simulated_mojo_child(root: Path) -> None:
@@ -669,6 +862,10 @@ def main() -> int:
             assert (layered_dir / "perf/summary.json").is_file()
             run_compare_bench_fixtures(layered_dir, tmp_path)
             print("PASS [compare-bench-fixtures]")
+            run_record_history_fixtures(layered_dir, tmp_path)
+            print("PASS [record-history-fixtures]")
+            run_records_and_waiver_e2e(layered_dir, tmp_path)
+            print("PASS [records-and-waivers-e2e]")
             if (layered_dir / "scripts/verify.sh").is_file():
                 run(
                     ["nix", "develop", "--command", "./scripts/verify.sh"],
