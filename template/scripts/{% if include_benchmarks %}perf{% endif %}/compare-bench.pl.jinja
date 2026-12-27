@@ -172,7 +172,7 @@ sub evaluate_cycles ( $base_cycles, $head_cycles, $cfg ) {
 
 sub _classify_wall ( $stats, $cfg ) {
     my ( $delta_pct, $p_val, $cliff ) = @{$stats}{qw(delta_pct p_val cliff)};
-    my ( $gate, $max_pct )            = @{$cfg}{qw(gate max_pct)};
+    my ( $gate, $max_pct ) = @{$cfg}{qw(gate max_pct)};
     if ( !defined $delta_pct || $p_val >= $ALPHA_P_VALUE || abs($cliff) < $MIN_CLIFFS_DELTA ) {
         return ( 'ok', 0 );
     }
@@ -207,10 +207,9 @@ sub evaluate_wall ( $base_wall, $head_wall, $cfg ) {
             $delta_pct = pct_change( $b_med, $h_med );
             ( $p_val, $cliff ) = mann_whitney_u( \@b_samp, \@h_samp );
             my $row_fail = 0;
-            ( $verdict, $row_fail ) = _classify_wall(
-                { delta_pct => $delta_pct, p_val => $p_val, cliff => $cliff },
-                $cfg
-            );
+            ( $verdict, $row_fail ) =
+                _classify_wall( { delta_pct => $delta_pct, p_val => $p_val, cliff => $cliff },
+                $cfg );
             $failed = 1 if $row_fail;
         }
 
@@ -235,7 +234,8 @@ sub fmt_num ( $v, $fmt = '%.1f' ) {
 sub build_markdown ($report) {
     my $status = $report->{failed} ? 'FAIL' : 'PASS';
     my $md     = "## Perl Performance Report — $status\n\n";
-    $md .= "- Gate: `$report->{gate}` (cycles max: `+$report->{max_cyc}%`, "
+    $md .=
+          "- Gate: `$report->{gate}` (cycles max: `+$report->{max_cyc}%`, "
         . "wall-time max: `+$report->{max_wall}%`, "
         . "p < $ALPHA_P_VALUE, |Cliff's δ| >= $MIN_CLIFFS_DELTA)\n\n";
     $md .=

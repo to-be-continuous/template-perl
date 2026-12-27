@@ -32,6 +32,7 @@ sub capture_re_debug ($source) {
         // q{};
     close $out or croak "Failed to close child stdout: $!";
     close $err or croak "Failed to close child stderr: $!";
+
     if ( waitpid( $pid, 0 ) == -1 ) {
         croak "waitpid failed for $source: $!";
     }
