@@ -1,0 +1,34 @@
+{
+  "functions": {
+{%- if include_starter_code %}
+    "{{ module_name }}::clamp_score": {
+      "bench": [
+        "01-core/clamp_score"
+      ],
+      "fuzz": [],
+      "notes": "",
+      "status": "tracked"
+    },
+    "{{ module_name }}::format_greeting": {
+      "bench": [
+        "01-core/format_greeting"
+      ],
+      "fuzz": [],
+      "notes": "",
+      "status": "tracked"
+    },
+    "{{ module_name }}::normalize_port": {
+      "bench": [
+        "01-core/normalize_port"
+      ],
+      "fuzz": [
+        "xt/fuzz/00-normalize-port.t"
+      ],
+      "notes": "",
+      "status": "tracked"
+    }
+{%- endif %}
+  },
+  "version": 1,
+  "waivers": []
+}

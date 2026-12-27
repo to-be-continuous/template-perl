@@ -4,4 +4,9 @@ deep:perl:
   needs:
     - unit:perl
   script:
+    - |
+      export FUZZ_ITERATIONS=10000
+      if [ "${CI_PIPELINE_SOURCE:-}" = "schedule" ]; then
+        export FUZZ_ITERATIONS=100000
+      fi
     - nix develop --command ./scripts/verify-perl.sh --deep

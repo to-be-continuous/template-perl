@@ -1,0 +1,478 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Find     qw(find);
+use File::Spec;
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::PerfPolicy qw(
+    is_valid_fq_policy
+    load_json_file
+    non_waivable_policies
+);
+
+my $RECORDS_PATH   = 'bench/records.json';
+my $MAX_EXPLAIN_UP = 3;
+my $MAX_SPAN_LINES = 60;
+my $MIN_REASON_LEN = 20;
+my $MIN_EXEMPT_LEN = 10;
+my %SKIP_DIRS      = map { $_ => 1 } qw(.git .direnv local cover_db perf blib _build);
+my $EXPORT_PROBE =
+      'my $p=$ARGV[0]; my $f=$p; $f=~s{::}{/}g; require "$f.pm"; '
+    . 'for my $g (qw(EXPORT EXPORT_OK)) { '
+    . 'my $r=Symbol::qualify_to_ref($g,$p); my $a=*{$r}{ARRAY}; '
+    . 'print "$_\n" for grep { /\A[A-Za-z_][A-Za-z0-9_]*\z/ } @{$a//[]}; }';
+
+sub _slurp_lines ($path) {
+    open my $fh, '<:encoding(UTF-8)', $path;
+    my @lines = <$fh>;
+    close $fh;
+    return \@lines;
+}
+
+sub _collect_files ( $root, $pattern ) {
+    my @files;
+    if ( !-d $root ) {
+        return \@files;
+    }
+    find(
+        {
+            no_chdir => 1,
+            wanted   => sub {
+                my $path = $File::Find::name;
+                my ($base) = $path =~ m{ ([^/]+) \z }msx;
+                if ( -d $path && $SKIP_DIRS{$base} ) {
+                    $File::Find::prune = 1;
+                    return;
+                }
+                if ( !-d $path && -e $path && $path =~ $pattern ) {
+                    $path =~ s{\A [.]/}{}msx;
+                    push @files, $path;
+                }
+            },
+        },
+        $root
+    );
+    @files = sort @files;
+    return \@files;
+}
+
+sub _run_perl_lines (@args) {
+    open my $fh, '-|:encoding(UTF-8)', $^X, @args;
+    my @lines = <$fh>;
+    close $fh or return;
+    chomp @lines;
+    return \@lines;
+}
+
+sub _exported_functions ($errors) {
+    my %exported;
+    my $pm_files = _collect_files( 'lib', qr/[.]pm \z/msx );
+    for my $path ( @{$pm_files} ) {
+        my $pkg = $path;
+        $pkg =~ s{\A lib/}{}msx;
+        $pkg =~ s{[.]pm \z}{}msx;
+        $pkg =~ s{/}{::}gmsx;
+        my $names = _run_perl_lines( '-MSymbol', '-Ilib', '-e', $EXPORT_PROBE, $pkg );
+        if ( !defined $names ) {
+            push @{$errors}, "Failed to inspect exports for $pkg ($path)";
+            next;
+        }
+        my %seen;
+        for my $name ( @{$names} ) {
+            next if $seen{$name}++;
+            $exported{"${pkg}::${name}"} = $path;
+        }
+    }
+    return \%exported;
+}
+
+sub _bench_cases ( $bench_name, $cache ) {
+    if ( exists $cache->{$bench_name} ) {
+        return $cache->{$bench_name};
+    }
+    my $path = "bench/${bench_name}.pl";
+    if ( !-e $path || -d $path ) {
+        $cache->{$bench_name} = undef;
+        return;
+    }
+    my $lines = _run_perl_lines( '-Ilib', $path, '--list-cases' );
+    if ( !defined $lines ) {
+        $cache->{$bench_name} = undef;
+        return;
+    }
+    my %map = map { $_ => 1 } @{$lines};
+    $cache->{$bench_name} = \%map;
+    return \%map;
+}
+
+sub _bench_variants ( $bench_name, $case_name, $cache ) {
+    my $key = "$bench_name/$case_name";
+    if ( exists $cache->{$key} ) {
+        return $cache->{$key};
+    }
+    my $path = "bench/${bench_name}.pl";
+    if ( !-e $path || -d $path ) {
+        $cache->{$key} = undef;
+        return;
+    }
+    my $lines = _run_perl_lines( '-Ilib', $path, '--case', $case_name, '--list-variants' );
+    if ( !defined $lines ) {
+        $cache->{$key} = undef;
+        return;
+    }
+    my @variants;
+    for my $raw ( @{$lines} ) {
+        my $item = $raw;
+        $item =~ s{\A \Q$case_name\E /}{}msx;
+        push @variants, $item;
+    }
+    @variants = sort @variants;
+    $cache->{$key} = \@variants;
+    return \@variants;
+}
+
+sub _check_bench_key ( $fq, $key, $cache, $errors ) {
+    my ( $bfile, $bcase );
+    if ( $key =~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
+        ( $bfile, $bcase ) = ( $1, $2 );
+    } else {
+        push @{$errors}, "Record $fq has invalid bench key '$key' (expected file/case)";
+        return;
+    }
+    my $cases = _bench_cases( $bfile, $cache );
+    if ( !defined $cases || !$cases->{$bcase} ) {
+        push @{$errors}, "Record $fq references missing bench case '$key'";
+    }
+    return;
+}
+
+sub _check_tracked_record ( $fq, $rec, $case_cache, $errors ) {
+    my $benches = $rec->{bench} // [];
+    if ( ref $benches ne 'ARRAY' || !@{$benches} ) {
+        push @{$errors}, "Tracked record $fq must declare a non-empty bench list";
+    } else {
+        for my $key ( @{$benches} ) {
+            _check_bench_key( $fq, $key, $case_cache, $errors );
+        }
+    }
+    my $fuzz = $rec->{fuzz} // [];
+    for my $fpath ( @{$fuzz} ) {
+        if ( !-e $fpath || -d $fpath ) {
+            push @{$errors}, "Record $fq references missing fuzz test '$fpath'";
+        }
+    }
+    return;
+}
+
+sub _check_functions ( $exported, $records, $case_cache, $errors ) {
+    my $funcs = $records->{functions} // {};
+    for my $fq ( sort keys %{$exported} ) {
+        if ( !exists $funcs->{$fq} ) {
+            my ( $mod, $fn ) = $fq =~ /\A (.+) :: ([^:]+) \z/msx;
+            push @{$errors},
+                "Missing record for exported function $fq. "
+                . "Run ./scripts/perf/new-function.pl $mod $fn [--exempt \"<reason>\"]";
+            next;
+        }
+        my $rec    = $funcs->{$fq};
+        my $status = $rec->{status} // q{};
+        if ( $status eq 'tracked' ) {
+            _check_tracked_record( $fq, $rec, $case_cache, $errors );
+        } elsif ( $status eq 'exempt' ) {
+            my $reason = $rec->{reason} // q{};
+            if ( length($reason) < $MIN_EXEMPT_LEN ) {
+                push @{$errors}, "Exempt record $fq needs a reason of >= $MIN_EXEMPT_LEN chars";
+            }
+        } else {
+            push @{$errors}, "Record $fq has invalid status '$status' (expected tracked or exempt)";
+        }
+    }
+
+    for my $fq ( sort keys %{$funcs} ) {
+        if ( !exists $exported->{$fq} ) {
+            push @{$errors}, "Stale record for non-exported function $fq in $RECORDS_PATH";
+        }
+    }
+    return;
+}
+
+sub _has_explanation ( $lines, $idx, $id ) {
+    my $start = $idx - $MAX_EXPLAIN_UP;
+    $start = 0 if $start < 0;
+    for my $j ( reverse $start .. $idx - 1 ) {
+        my $prev = $lines->[$j];
+        if ( $prev =~ /\A \s* [#] \s* PERF-WAIVER \( \Q$id\E \) : \s* (.+?) \s* \z/msx ) {
+            return length($1) >= $MIN_REASON_LEN;
+        }
+    }
+    return 0;
+}
+
+sub _check_standalone_span ( $lines, $idx, $path, $errors ) {
+    my $limit = $idx + $MAX_SPAN_LINES;
+    $limit = $#{$lines} if $limit > $#{$lines};
+    for my $k ( $idx + 1 .. $limit ) {
+        my $ln = $lines->[$k];
+        if ( $ln =~ /\A \s* sub \s+ [A-Za-z_]/msx ) {
+            push @{$errors},
+                "$path:" . ( $idx + 1 ) . ': standalone ## no critic crosses into next sub';
+            return;
+        }
+        if ( $ln =~ / [#][#] \s* use \s+ critic \b /msx ) {
+            return;
+        }
+    }
+    push @{$errors},
+          "$path:"
+        . ( $idx + 1 )
+        . ": standalone ## no critic not closed by ## use critic within $MAX_SPAN_LINES lines";
+    return;
+}
+
+sub _check_annotation_line ( $ctx, $idx, $line ) {
+    my $path    = $ctx->{path};
+    my $loc     = "$path:" . ( $idx + 1 );
+    my $errors  = $ctx->{errors};
+    my $waivers = $ctx->{waivers};
+    my $blocked = $ctx->{blocked};
+
+    my ( $code_before, $rest ) = $line =~ /\A (.*?) [#][#] \s* no \s+ critic \b (.*) \z/msx;
+    my ( $raw_rules,   $id );
+    if ( $rest =~ /\A \s* [(] ([^)]+) [)] \s* PERF-WAIVER [(] (PW-[0-9]{3,}) [)]/msx ) {
+        ( $raw_rules, $id ) = ( $1, $2 );
+    } else {
+        push @{$errors},
+            "$loc: ## no critic must list fully qualified policies and PERF-WAIVER(PW-NNN)";
+        return;
+    }
+    my @rules = grep { $_ ne q{} } split /[\s,]+/msx, $raw_rules;
+    for my $rule (@rules) {
+        if ( !is_valid_fq_policy($rule) ) {
+            push @{$errors}, "$loc: policy '$rule' must be fully qualified (Category::PolicyName)";
+        }
+        if ( $blocked->{$rule} ) {
+            push @{$errors}, "$loc: policy '$rule' is non-waivable ($blocked->{$rule})";
+        }
+    }
+
+    my $entry = $waivers->{$id};
+    if ( !defined $entry ) {
+        push @{$errors}, "$loc: waiver id $id not found in $RECORDS_PATH";
+        return;
+    }
+
+    my %allowed = map { $_ => 1 } @{ $entry->{rules} // [] };
+    for my $rule (@rules) {
+        if ( !$allowed{$rule} ) {
+            push @{$errors}, "$loc: policy '$rule' is not listed in waiver $id";
+        }
+    }
+
+    if ( !_has_explanation( $ctx->{lines}, $idx, $id ) ) {
+        push @{$errors},
+            "$loc: missing '# PERF-WAIVER($id): <reason >= $MIN_REASON_LEN chars>' within $MAX_EXPLAIN_UP lines above";
+    }
+    if ( $code_before =~ /\A \s* \z/msx ) {
+        _check_standalone_span( $ctx->{lines}, $idx, $path, $errors );
+    }
+    push @{ $ctx->{found}{$id}{$path} }, @rules;
+    return;
+}
+
+sub _scan_annotations ( $waivers, $blocked, $errors ) {
+    my $files = _collect_files( q{.}, qr/(?: [.]pm | [.]pl | [.]t | Build[.]PL ) \z/msx );
+    my %found;
+    for my $path ( @{$files} ) {
+        my $lines = _slurp_lines($path);
+        my $ctx   = {
+            path    => $path,
+            lines   => $lines,
+            waivers => $waivers,
+            blocked => $blocked,
+            errors  => $errors,
+            found   => \%found,
+        };
+        for my $i ( 0 .. $#{$lines} ) {
+            my $line = $lines->[$i];
+            if ( $line =~ /\b nosemgrep \b/msx ) {
+                push @{$errors}, "$path:" . ( $i + 1 ) . ': nosemgrep comments are forbidden';
+            }
+            if ( $line =~ / [#][#] \s* no \s+ critic \b /msx ) {
+                _check_annotation_line( $ctx, $i, $line );
+            }
+        }
+    }
+    return \%found;
+}
+
+sub _check_waiver_rules ( $id, $rules, $blocked, $errors ) {
+    if ( ref $rules ne 'ARRAY' || !@{$rules} ) {
+        push @{$errors}, "Waiver $id must declare a non-empty rules array";
+        return;
+    }
+    for my $rule ( @{$rules} ) {
+        if ( !is_valid_fq_policy($rule) ) {
+            push @{$errors}, "Waiver $id rule '$rule' must be fully qualified";
+        }
+        if ( $blocked->{$rule} ) {
+            push @{$errors}, "Waiver $id rule '$rule' is non-waivable ($blocked->{$rule})";
+        }
+    }
+    return;
+}
+
+sub _check_waiver_meta ( $entry, $funcs, $errors ) {
+    my $id = $entry->{id};
+    if ( $id !~ /\A PW-[0-9]{3,} \z/msx ) {
+        push @{$errors}, "Waiver id '$id' must match PW-NNN";
+    }
+    if ( length( $entry->{reason} ) < $MIN_REASON_LEN ) {
+        push @{$errors}, "Waiver $id reason must be >= $MIN_REASON_LEN chars";
+    }
+    if ( $entry->{metric} !~ /\A (?: throughput | cycles | ram ) \z/msx ) {
+        push @{$errors}, "Waiver $id has invalid metric '$entry->{metric}'";
+    }
+    if ( $entry->{created} !~ /\A [0-9]{4}-[0-9]{2}-[0-9]{2} \z/msx ) {
+        push @{$errors}, "Waiver $id created date '$entry->{created}' must be YYYY-MM-DD";
+    }
+    if ( !exists $funcs->{ $entry->{function} } ) {
+        push @{$errors}, "Waiver $id function '$entry->{function}' missing from functions registry";
+    }
+    return;
+}
+
+sub _check_waiver_entry ( $entry, $ctx ) {
+    my $errors = $ctx->{errors};
+    my $id     = $entry->{id} // '(missing id)';
+    for my $field (qw(id file function rules reason metric bench_case fuzz_test created)) {
+        if ( !exists $entry->{$field} || !defined $entry->{$field} ) {
+            push @{$errors}, "Waiver $id missing required field '$field'";
+            return;
+        }
+    }
+    _check_waiver_rules( $id, $entry->{rules}, $ctx->{blocked}, $errors );
+    _check_waiver_meta( $entry, $ctx->{funcs}, $errors );
+    if ( $entry->{bench_case} =~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
+        my $variants = _bench_variants( $1, $2, $ctx->{vcache} );
+        if ( !defined $variants || join( q{,}, @{$variants} ) ne 'baseline,optimized' ) {
+            push @{$errors},
+                "Waiver $id bench_case '$entry->{bench_case}' must have exact variants baseline,optimized";
+        }
+    } else {
+        push @{$errors}, "Waiver $id bench_case '$entry->{bench_case}' must be file/case";
+    }
+    _check_waiver_fuzz_and_file( $entry, $ctx->{found}, $errors );
+    return;
+}
+
+sub _check_waiver_fuzz_and_file ( $entry, $found, $errors ) {
+    my $id   = $entry->{id};
+    my $fuzz = $entry->{fuzz_test};
+    if ( $fuzz !~ m{\A xt/fuzz/ }msx || !-e $fuzz || -d $fuzz ) {
+        push @{$errors}, "Waiver $id fuzz_test '$fuzz' must exist under xt/fuzz/";
+    } else {
+        my $text = join q{}, @{ _slurp_lines($fuzz) };
+        if ( index( $text, $id ) == -1 ) {
+            push @{$errors}, "Waiver $id fuzz_test '$fuzz' must reference $id";
+        }
+        if ( index( $text, 'fuzz_differential' ) == -1 ) {
+            push @{$errors}, "Waiver $id fuzz_test '$fuzz' must call fuzz_differential";
+        }
+    }
+    my $file = $entry->{file};
+    if ( !-e $file || -d $file ) {
+        push @{$errors}, "Waiver $id file '$file' does not exist";
+    } elsif ( !$found->{$id}{$file} ) {
+        push @{$errors}, "Waiver $id has no matching PERF-WAIVER($id) annotation in $file";
+    }
+    return;
+}
+
+sub _check_bench_checksum_flag ( $waiver_list, $errors ) {
+    my %waived_with_fuzz;
+    for my $entry ( @{$waiver_list} ) {
+        my $fuzz = $entry->{fuzz_test} // q{};
+        if ( defined $entry->{bench_case} && -e $fuzz && !-d $fuzz ) {
+            $waived_with_fuzz{ $entry->{bench_case} } = 1;
+        }
+    }
+    my $benches = _collect_files( 'bench', qr/[.]pl \z/msx );
+    for my $path ( @{$benches} ) {
+        my ($stem) = $path =~ m{ bench/ ([^/]+) [.]pl \z }msx;
+        my $lines = _slurp_lines($path);
+        my $cur_case;
+        for my $i ( 0 .. $#{$lines} ) {
+            my $line = $lines->[$i];
+            if ( $line =~ /\A \s{8} ([A-Za-z_][A-Za-z0-9_]*) \s* => \s* [{] \s* \z/msx ) {
+                $cur_case = $1;
+            }
+            if ( $line =~ /\b check \s* => \s* 0 \b/msx && defined $cur_case ) {
+                my $key = "$stem/$cur_case";
+                if ( !$waived_with_fuzz{$key} ) {
+                    push @{$errors},
+                          "$path:"
+                        . ( $i + 1 )
+                        . ": check => 0 on '$key' is allowed only for a waiver with an existing fuzz_test";
+                }
+            }
+        }
+    }
+    return;
+}
+
+sub main () {
+    binmode STDOUT, ':encoding(UTF-8)';
+
+    if ( !-e $RECORDS_PATH || -d $RECORDS_PATH ) {
+        say "FAIL: missing $RECORDS_PATH";
+        return 1;
+    }
+
+    my @errors;
+    my $records     = load_json_file($RECORDS_PATH);
+    my $blocked     = non_waivable_policies('.perlcriticrc');
+    my $waiver_list = $records->{waivers} // [];
+    my %waivers;
+    for my $entry ( @{$waiver_list} ) {
+        if ( defined $entry->{id} ) {
+            $waivers{ $entry->{id} } = $entry;
+        }
+    }
+
+    my $exported   = _exported_functions( \@errors );
+    my %case_cache = ();
+    _check_functions( $exported, $records, \%case_cache, \@errors );
+
+    my $found  = _scan_annotations( \%waivers, $blocked, \@errors );
+    my %vcache = ();
+    my $wctx   = {
+        funcs   => $records->{functions} // {},
+        blocked => $blocked,
+        found   => $found,
+        vcache  => \%vcache,
+        errors  => \@errors,
+    };
+    for my $entry ( @{$waiver_list} ) {
+        _check_waiver_entry( $entry, $wctx );
+    }
+    _check_bench_checksum_flag( $waiver_list, \@errors );
+
+    if (@errors) {
+        for my $err (@errors) {
+            say "FAIL: $err";
+        }
+        return 1;
+    }
+    say sprintf 'PASS [perf-records] (%d functions, %d waivers)',
+        scalar( keys %{ $records->{functions} // {} } ), scalar @{$waiver_list};
+    return 0;
+}
+
+exit main() unless caller;

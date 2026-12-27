@@ -1,0 +1,219 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Path     qw(make_path);
+use File::Spec;
+use File::Temp qw(tempdir);
+use JSON::PP   ();
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::BenchStats qw(mann_whitney_u median);
+use Local::PerfPolicy qw(load_json_file write_json_file);
+
+my $RECORDS_PATH     = 'bench/records.json';
+my $MIN_GAIN_PCT     = {{ perf_waiver_min_gain_pct }};
+my $MIN_RAM_RATIO    = {{ perf_waiver_min_ram_ratio }};
+my $ALPHA_P_VALUE    = 0.01;
+my $MAX_CLIFFS_DELTA = -0.33;
+
+sub _run_capture (@cmd) {
+    open my $fh, '-|:encoding(UTF-8)', @cmd;
+    my $out = do { local $/ = undef; <$fh> };
+    close $fh or croak "Command failed: @cmd";
+    return $out;
+}
+
+sub _run_checked (@cmd) {
+    my $status = system @cmd;
+    if ( $status != 0 ) {
+        croak "Command failed ($status): @cmd";
+    }
+    return;
+}
+
+sub _split_bench_case ($bench_case) {
+    my ( $stem, $case ) = $bench_case =~ m{\A ([^/]+) / ([^/]+) \z}msx;
+    croak "Invalid bench_case '$bench_case'" unless defined $stem;
+    return ( "bench/${stem}.pl", $case );
+}
+
+sub _verify_throughput ( $entry, $tmp ) {
+    my ( $bench_path, $case ) = _split_bench_case( $entry->{bench_case} );
+    my $json_path = File::Spec->catfile( $tmp, "$entry->{id}-tp.json" );
+    my @cmd       = ( $^X, '-Ilib', $bench_path, '--case', $case, '--json', $json_path );
+    _run_checked(@cmd);
+    my $data      = load_json_file($json_path);
+    my $cases     = $data->{cases}                // {};
+    my $base      = $cases->{"${case}/baseline"}  // croak "Missing ${case}/baseline";
+    my $opt       = $cases->{"${case}/optimized"} // croak "Missing ${case}/optimized";
+    my @b_samples = @{ $base->{samples_ns} // [] };
+    my @o_samples = @{ $opt->{samples_ns}  // [] };
+    my $b_med     = median(@b_samples);
+    my $o_med     = median(@o_samples);
+    my ( $p_val, $delta ) = mann_whitney_u( \@b_samples, \@o_samples );
+    my $gain_pct = $o_med > 0 ? ( ( $b_med / $o_med ) - 1.0 ) * 100.0 : 0.0;
+    my $ok =
+        ( $gain_pct >= $MIN_GAIN_PCT && $p_val < $ALPHA_P_VALUE && $delta <= $MAX_CLIFFS_DELTA );
+    return {
+        measured  => sprintf( '%+.2f%% (p=%.4f, δ=%+.3f)', $gain_pct, $p_val, $delta ),
+        threshold => ">=${MIN_GAIN_PCT}% (p<$ALPHA_P_VALUE, δ<=$MAX_CLIFFS_DELTA)",
+        ok        => $ok,
+    };
+}
+
+sub _run_cg_variant ( $ctx, $iters ) {
+    my $run_dir = File::Spec->catdir( $ctx->{tmp}, "$ctx->{tag}-${iters}" );
+    make_path($run_dir);
+    my $out_pat = File::Spec->catfile( $run_dir, 'cg.%p.out' );
+    my $status  = system(
+        'valgrind',                         '--tool=cachegrind',
+        '--cache-sim=yes',                  '--trace-children=yes',
+        "--cachegrind-out-file=${out_pat}", $^X,
+        '-Ilib',                            $ctx->{bench_path},
+        '--case',                           $ctx->{case},
+        '--variant',                        $ctx->{variant},
+        '--fixed',                          $iters,
+    );
+    if ( $status != 0 ) {
+        croak "valgrind failed for $ctx->{tag} (iters=$iters)";
+    }
+    opendir( my $dh, $run_dir );
+    my @files = map { File::Spec->catfile( $run_dir, $_ ) }
+        grep { /\A cg [.][0-9]+ [.]out \z/msx } readdir $dh;
+    closedir $dh;
+    if ( !@files ) {
+        croak "No cachegrind output for $ctx->{tag}";
+    }
+    my $picked = _run_capture( $^X, $ctx->{parser}, '--pick-largest', @files );
+    $picked =~ s/\s+\z//msx;
+    return $picked;
+}
+
+sub _verify_cycles ( $entry, $tmp ) {
+    my ( $bench_path, $case ) = _split_bench_case( $entry->{bench_case} );
+    my $parser = File::Spec->catfile( dirname( abs_path(__FILE__) ), 'parse-cachegrind.pl' );
+    my $iters  = $ENV{PERF_FIXED_ITERS} // 2000;
+    my %cycles;
+    for my $variant (qw(baseline optimized)) {
+        my $ctx = {
+            tmp        => $tmp,
+            tag        => "$entry->{id}-${variant}",
+            bench_path => $bench_path,
+            case       => $case,
+            variant    => $variant,
+            parser     => $parser,
+        };
+        my $base_cg = _run_cg_variant( $ctx, 0 );
+        my $head_cg = _run_cg_variant( $ctx, $iters );
+        my $json    = _run_capture( $^X, $parser, '--diff', $base_cg, $head_cg );
+        my $parsed  = JSON::PP::decode_json($json);
+        $cycles{$variant} = 0 + ( $parsed->{est_cycles} // 0 );
+    }
+    my $base_cyc = $cycles{baseline};
+    my $opt_cyc  = $cycles{optimized};
+    my $gain_pct = $opt_cyc > 0 ? ( ( $base_cyc / $opt_cyc ) - 1.0 ) * 100.0 : 0.0;
+    my $ok       = ( $opt_cyc > 0 && $gain_pct >= $MIN_GAIN_PCT );
+    return {
+        measured  => sprintf( '%+.2f%% (%d -> %d est_cycles)', $gain_pct, $base_cyc, $opt_cyc ),
+        threshold => ">=${MIN_GAIN_PCT}%",
+        ok        => $ok,
+    };
+}
+
+sub _verify_ram ( $entry, $tmp ) {
+    my ( $bench_path, $case ) = _split_bench_case( $entry->{bench_case} );
+    my $json_path = File::Spec->catfile( $tmp, "$entry->{id}-ram.json" );
+    _run_checked( $^X, '-Ilib', $bench_path, '--measure-size', '--case', $case, '--json',
+        $json_path );
+    my $data  = load_json_file($json_path);
+    my $sizes = $data->{sizes} // {};
+    my $base_bytes =
+        0 + ( $sizes->{"${case}/baseline"} // croak "Missing size for ${case}/baseline" );
+    my $opt_bytes =
+        0 + ( $sizes->{"${case}/optimized"} // croak "Missing size for ${case}/optimized" );
+    my $ratio = $opt_bytes > 0 ? ( $base_bytes / $opt_bytes ) : 0.0;
+    my $ok    = ( $opt_bytes > 0 && $ratio >= $MIN_RAM_RATIO );
+    return {
+        measured  => sprintf( '%.2fx (%d -> %d bytes)', $ratio, $base_bytes, $opt_bytes ),
+        threshold => ">=${MIN_RAM_RATIO}x",
+        ok        => $ok,
+    };
+}
+
+sub _append_report ( $results, $report_path ) {
+    my $md = "\n### Performance Waivers\n\n";
+    $md .= "| ID | Function | Metric | Measured | Threshold | Verdict |\n";
+    $md .= "| :--- | :--- | :--- | :--- | :--- | :--- |\n";
+    for my $r ( @{$results} ) {
+        my $verdict = $r->{ok} ? 'PASS' : 'FAIL';
+        $md .=
+            "| `$r->{id}` | `$r->{function}` | `$r->{metric}` | $r->{measured} | $r->{threshold} | $verdict |\n";
+    }
+    open my $fh, '>>:encoding(UTF-8)', $report_path;
+    print {$fh} $md;
+    close $fh;
+    return;
+}
+
+sub main () {
+    binmode STDOUT, ':encoding(UTF-8)';
+    local $ENV{PERL_HASH_SEED}    = '0';
+    local $ENV{PERL_PERTURB_KEYS} = '0';
+    local $ENV{LC_ALL}            = 'C';
+
+    my $records = load_json_file($RECORDS_PATH);
+    my $waivers = $records->{waivers} // [];
+    if ( !@{$waivers} ) {
+        say 'PASS [perf-waivers] (no waivers)';
+        return 0;
+    }
+
+    my $tmp    = tempdir( CLEANUP => 1 );
+    my $failed = 0;
+    my @results;
+    for my $entry ( @{$waivers} ) {
+        my $metric = $entry->{metric};
+        my $res;
+        if ( $metric eq 'throughput' ) {
+            $res = _verify_throughput( $entry, $tmp );
+        } elsif ( $metric eq 'cycles' ) {
+            $res = _verify_cycles( $entry, $tmp );
+        } elsif ( $metric eq 'ram' ) {
+            $res = _verify_ram( $entry, $tmp );
+        } else {
+            croak "Unknown waiver metric '$metric' for $entry->{id}";
+        }
+        $failed = 1 if !$res->{ok};
+        push @results,
+            {
+            id        => $entry->{id},
+            function  => $entry->{function},
+            metric    => $metric,
+            measured  => $res->{measured},
+            threshold => $res->{threshold},
+            ok        => $res->{ok} ? JSON::PP::true : JSON::PP::false,
+            };
+    }
+
+    make_path('perf') if !-d 'perf';
+    write_json_file( 'perf/waivers.json', { waivers => \@results } );
+    if ( -e 'perf/REPORT.md' && !-d 'perf/REPORT.md' ) {
+        _append_report( \@results, 'perf/REPORT.md' );
+    }
+
+    if ($failed) {
+        say 'FAIL [perf-waivers]: one or more waivers fell below threshold; '
+            . 'remove the waiver and restore lint-compliant code.';
+        return 1;
+    }
+    say sprintf 'PASS [perf-waivers] (%d verified)', scalar @results;
+    return 0;
+}
+
+exit main() unless caller;

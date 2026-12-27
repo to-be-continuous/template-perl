@@ -46,3 +46,14 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/deep-perl.yml
+{%- if include_benchmarks %}
+
+  perf:
+    name: Performance Benchmarks and Cycle Regression Gate
+    if: github.event_name != 'schedule'
+    needs:
+      - unit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/perf-perl.yml
+{%- endif %}

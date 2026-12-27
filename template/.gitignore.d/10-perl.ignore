@@ -9,6 +9,8 @@ local/
 cover_db/
 nytprof/
 nytprof.out
+perf/
+cachegrind.out.*
 *.tdy
 *.bak
 *.ERR

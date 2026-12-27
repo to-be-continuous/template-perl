@@ -1,0 +1,224 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use Digest::SHA    qw(sha256_hex);
+use File::Basename qw(dirname);
+use File::Path     qw(make_path);
+use File::Spec;
+use Getopt::Long qw(GetOptionsFromArray);
+use JSON::PP     ();
+use POSIX        qw(strftime);
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::BenchStats qw(pct_change);
+use Local::PerfPolicy qw(load_json_file);
+
+my $MAX_HISTORY = 500;
+my $TREND_WIN   = 20;
+
+sub _read_git (@args) {
+    my $val = 'unknown';
+    try {
+        open my $fh, '-|:encoding(UTF-8)', 'git', @args;
+        my $line = <$fh>;
+        if ( close($fh) && defined $line ) {
+            $line =~ s/\s+\z//msx;
+            $val = $line if $line ne q{};
+        }
+    } catch ($err) {
+        $val = 'unknown';
+    }
+    return $val;
+}
+
+sub _toolchain_hash () {
+    if ( !-e 'flake.lock' || -d 'flake.lock' ) {
+        return 'none';
+    }
+    open my $fh, '<:raw', 'flake.lock';
+    my $raw = do { local $/ = undef; <$fh> };
+    close $fh;
+    return sha256_hex($raw);
+}
+
+sub _load_history ($path) {
+    my @entries;
+    if ( !-e $path || -d $path ) {
+        return \@entries;
+    }
+    open my $fh, '<:encoding(UTF-8)', $path;
+    my @lines = <$fh>;
+    close $fh;
+    for my $line (@lines) {
+        next if $line =~ /\A \s* \z/msx;
+        try {
+            push @entries, JSON::PP::decode_json($line);
+        } catch ($err) {
+            next;
+        }
+    }
+    return \@entries;
+}
+
+sub _load_current_cycles ($perf_dir) {
+    my $path = File::Spec->catfile( $perf_dir, 'cycles.json' );
+    my %out;
+    if ( !-e $path || -d $path ) {
+        return \%out;
+    }
+    my $data = load_json_file($path);
+    for my $key ( keys %{$data} ) {
+        $out{$key} = 0 + ( $data->{$key}{est_cycles} // 0 );
+    }
+    return \%out;
+}
+
+sub _load_current_wall ($perf_dir) {
+    my %out;
+    if ( !-d $perf_dir ) {
+        return \%out;
+    }
+    opendir( my $dh, $perf_dir );
+    my @files =
+        sort grep { /\A bench- .+ [.]json \z/msx && -e "$perf_dir/$_" && !-d "$perf_dir/$_" }
+        readdir $dh;
+    closedir $dh;
+    for my $name (@files) {
+        my $data  = load_json_file("$perf_dir/$name");
+        my $suite = $data->{suite} // 'default';
+        my $cases = $data->{cases} // {};
+        for my $k ( keys %{$cases} ) {
+            $out{"${suite}/${k}"} = 0.0 + ( $cases->{$k}{median_ns} // 0 );
+        }
+    }
+    return \%out;
+}
+
+sub _append_entry ($ctx) {
+    my $history_path = $ctx->{history_path};
+    my $perf_dir     = $ctx->{perf_dir};
+    my $entries      = $ctx->{entries};
+    my $toolchain    = $ctx->{toolchain};
+    my $sha          = $ENV{GITHUB_SHA} // $ENV{CI_COMMIT_SHA} // _read_git( 'rev-parse', 'HEAD' );
+    my $ref          = $ENV{GITHUB_REF_NAME} // $ENV{CI_COMMIT_REF_NAME}
+        // _read_git( 'rev-parse', '--abbrev-ref', 'HEAD' );
+    my $entry = {
+        sha       => $sha,
+        ref       => $ref,
+        date      => strftime( '%Y-%m-%dT%H:%M:%SZ', gmtime ),
+        toolchain => $toolchain,
+        perl      => "$^V",
+        cycles    => _load_current_cycles($perf_dir),
+        wall      => _load_current_wall($perf_dir),
+    };
+    push @{$entries}, $entry;
+
+    if ( scalar @{$entries} > $MAX_HISTORY ) {
+        splice @{$entries}, 0, scalar( @{$entries} ) - $MAX_HISTORY;
+    }
+    my $parent = dirname($history_path);
+    make_path($parent) if !-d $parent;
+    my $encoder = JSON::PP->new->canonical(1);
+    open my $fh, '>:encoding(UTF-8)', $history_path;
+    for my $row ( @{$entries} ) {
+        print {$fh} $encoder->encode($row), "\n";
+    }
+    close $fh;
+    return;
+}
+
+sub _build_trend_row ( $key, $cur, $same_tc ) {
+    my @vals;
+    for my $row ( @{$same_tc} ) {
+        if ( exists $row->{cycles}{$key} && defined $row->{cycles}{$key} ) {
+            push @vals, 0 + $row->{cycles}{$key};
+        }
+    }
+    if ( !@vals ) {
+        return "| `$key` | $cur | — | — | — | — | new |";
+    }
+    my $latest = $vals[-1];
+    my $start  = scalar(@vals) > $TREND_WIN ? scalar(@vals) - $TREND_WIN : 0;
+    my $best   = $vals[$start];
+    for my $v ( @vals[ $start .. $#vals ] ) {
+        $best = $v if $v < $best;
+    }
+    my $d_latest = pct_change( $latest, $cur );
+    my $d_best   = pct_change( $best,   $cur );
+    my $s_latest = defined $d_latest ? sprintf( '%+.2f%%', $d_latest ) : '—';
+    my $s_best   = defined $d_best   ? sprintf( '%+.2f%%', $d_best )   : '—';
+    return "| `$key` | $cur | $latest | $s_latest | $best | $s_best | ok |";
+}
+
+sub _append_trend_report ($ctx) {
+    my $report_path = $ctx->{report_path};
+    my $perf_dir    = $ctx->{perf_dir};
+    my $entries     = $ctx->{entries};
+    my $toolchain   = $ctx->{toolchain};
+    my $current     = _load_current_cycles($perf_dir);
+    my @same_tc     = grep { ( $_->{toolchain} // q{} ) eq $toolchain } @{$entries};
+    my $md          = "\n### Trend (default-branch history)\n\n";
+    if ( !@{$entries} ) {
+        $md .= "No default-branch history recorded yet.\n";
+    } elsif ( !@same_tc ) {
+        $md .= "Toolchain changed since last recorded history entries (`flake.lock` mismatch).\n";
+    } else {
+        $md .=
+            "| Case | Current est_cycles | Latest | Δ Latest | Best (last $TREND_WIN) | Δ Best | Note |\n";
+        $md .= "| :--- | ---: | ---: | ---: | ---: | ---: | :--- |\n";
+        for my $key ( sort keys %{$current} ) {
+            $md .= _build_trend_row( $key, $current->{$key}, \@same_tc ) . "\n";
+        }
+    }
+    my $parent = dirname($report_path);
+    make_path($parent) if !-d $parent;
+    open my $fh, '>>:encoding(UTF-8)', $report_path;
+    print {$fh} $md;
+    close $fh;
+    return;
+}
+
+sub main (@argv) {
+    binmode STDOUT, ':encoding(UTF-8)';
+
+    my $history_path = 'perf/history.jsonl';
+    my $append       = 0;
+    my $report_path;
+    my $perf_dir = 'perf';
+
+    my $ok = GetOptionsFromArray(
+        \@argv,
+        'history=s'  => \$history_path,
+        'append'     => \$append,
+        'report=s'   => \$report_path,
+        'perf-dir=s' => \$perf_dir,
+    );
+    if ( !$ok ) {
+        croak "Usage: $0 --history FILE [--append] [--report FILE] [--perf-dir DIR]";
+    }
+
+    my $toolchain = _toolchain_hash();
+    my $entries   = _load_history($history_path);
+    my $ctx       = {
+        history_path => $history_path,
+        report_path  => $report_path,
+        perf_dir     => $perf_dir,
+        entries      => $entries,
+        toolchain    => $toolchain,
+    };
+    if ( defined $report_path ) {
+        _append_trend_report($ctx);
+    }
+    if ($append) {
+        _append_entry($ctx);
+    }
+    say sprintf 'PASS [perf-history] (%d entries)', scalar @{$entries};
+    return 0;
+}
+
+exit main(@ARGV) unless caller;

@@ -26,4 +26,8 @@ on 'develop' => sub {
     requires 'Test::Pod',               '1.52';
     requires 'Test::Pod::Coverage',     '1.10';
     requires 'Test::Vars',              '0.015';
+{%- if include_benchmarks %}
+    requires 'Devel::Size',             '0.85';
+    requires 'Test::LeakTrace',         '0.17';
+{%- endif %}
 };

@@ -18,7 +18,7 @@ run_quiet() {
 
 {% raw %}collect_perl_files() {
   find . \
-    \( -path './.git' -o -path './.direnv' -o -path './local' -o -path './cover_db' -o -path './blib' -o -path './_build' \) -prune \
+    \( -path './.git' -o -path './.direnv' -o -path './local' -o -path './cover_db' -o -path './perf' -o -path './blib' -o -path './_build' \) -prune \
     -o -type f \( -name '*.pm' -o -name '*.pl' -o -name '*.t' -o -name 'Build.PL' \) -print |
     sort
 }
@@ -82,7 +82,7 @@ run_perlcritic_security() {
   local files=()
   mapfile -t files < <(collect_perl_files)
   if ((${#files[@]} > 0)); then
-    perlcritic --profile .perlcriticrc --theme security --severity 5 "${files[@]}"
+    perlcritic --force --profile .perlcriticrc --theme security --severity 5 "${files[@]}"
   fi
 }
 
@@ -128,7 +128,7 @@ run_semgrep() {
   done
   if ((${#args[@]} > 0)); then
     SEMGREP_SEND_METRICS=off semgrep "${args[@]}" --metrics=off --error --quiet \
-      --exclude .direnv --exclude cover_db --exclude local --exclude blib --exclude _build --exclude policy .
+      --exclude .direnv --exclude cover_db --exclude perf --exclude local --exclude blib --exclude _build --exclude policy .
   fi
 }
 
@@ -139,7 +139,7 @@ run_sbom() {
     fi
   fi
   trivy fs \
-    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs local --skip-dirs blib --skip-dirs _build \
+    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs perf --skip-dirs local --skip-dirs blib --skip-dirs _build \
     --format cyclonedx --output sbom-perl.cdx.json .
 }
 
@@ -206,6 +206,11 @@ run_lint() {
   if [[ -d xt ]]; then
     run_quiet "author-xt" run_author_xt || failed=1
   fi
+{%- if include_benchmarks %}
+  if [[ -f bench/records.json ]]; then
+    run_quiet "perf-records" ./scripts/perf/check-records.pl || failed=1
+  fi
+{%- endif %}
 
   run_hooks lint || failed=1
 
@@ -233,7 +238,7 @@ run_security() {
   run_quiet "sbom-cyclonedx" run_sbom || failed=1
   run_quiet "conftest-opa" run_conftest || failed=1
   run_quiet "trivy-cve" trivy fs \
-    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs local --skip-dirs blib --skip-dirs _build \
+    --skip-dirs .direnv --skip-dirs .git --skip-dirs cover_db --skip-dirs perf --skip-dirs local --skip-dirs blib --skip-dirs _build \
     --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 \
     --format sarif --output trivy-perl.sarif . || failed=1
 
@@ -288,8 +293,41 @@ run_deep() {
 
   run_quiet "devel-cover" run_coverage || failed=1
   run_quiet "perl-min-version" run_min_version || failed=1
+{%- if include_benchmarks %}
+  if [[ -d xt/fuzz ]]; then
+    run_quiet "fuzz-differential" env "FUZZ_ITERATIONS=${FUZZ_ITERATIONS:-10000}" prove -Ilib -Ixt/lib -rq xt/fuzz || failed=1
+  fi
+{%- endif %}
 
   run_hooks deep || failed=1
+
+  return "$failed"
+}
+
+run_perf() {
+  local failed=0
+{%- if include_benchmarks %}
+  mkdir -p perf
+  if [[ -d xt/perf ]]; then
+    run_quiet "perf-xt" prove -Ilib -rq xt/perf || failed=1
+  fi
+  run_quiet "perf-startup" ./scripts/perf/startup.sh || failed=1
+  run_quiet "perf-ab-compare" env \
+    PERF_GATE="${PERF_GATE:-{{ perf_gate }}}" \
+    PERF_MAX_CYCLES_PCT="${PERF_MAX_CYCLES_PCT:-{{ perf_max_regression_pct }}}" \
+    PERF_MAX_WALL_PCT="${PERF_MAX_WALL_PCT:-{{ perf_max_walltime_regression_pct }}}" \
+    ./scripts/perf/ab-compare.sh || failed=1
+  run_quiet "perf-waivers" ./scripts/perf/verify-waivers.pl || failed=1
+{% raw %}  local hist_args=(--history perf/history.jsonl --report perf/REPORT.md)
+  if [[ ${PERF_RECORD_HISTORY:-0} == "1" ]]; then
+    hist_args+=(--append)
+  fi
+  run_quiet "perf-history" ./scripts/perf/record-history.pl "${hist_args[@]}" || failed=1{% endraw %}
+{%- else %}
+  echo "PASS [perl-perf] (benchmarks disabled)"
+{%- endif %}
+
+  run_hooks perf || failed=1
 
   return "$failed"
 }
@@ -299,6 +337,7 @@ case "$MODE" in
 --unit) run_unit ;;
 --security) run_security ;;
 --deep | --coverage) run_deep ;;
+--perf) run_perf ;;
 --all)
   run_lint
   run_unit
@@ -306,7 +345,7 @@ case "$MODE" in
   run_deep
   ;;
 *)
-  echo "Usage: $0 [--lint|--unit|--security|--deep|--coverage|--all]"
+  echo "Usage: $0 [--lint|--unit|--security|--deep|--coverage|--perf|--all]"
   exit 2
   ;;
 esac

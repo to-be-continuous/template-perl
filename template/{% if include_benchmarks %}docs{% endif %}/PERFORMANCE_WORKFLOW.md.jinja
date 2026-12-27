@@ -1,0 +1,170 @@
+# Performance Workflow — {{ project_name }} (Perl {{ min_perl_version }}, {{ project_type }})
+
+This guide defines the standard performance measurement, profiling, and regression workflow for `{{ project_name }}`.
+
+## Core Principles
+
+1. Measure before you optimize. Do not guess bottlenecks.
+2. Look up matching Perl optimization guides in [`to-be-continuous/improvements-guideline/perl`](https://github.com/to-be-continuous/improvements-guideline/tree/main/perl) before changing hot paths.
+3. Keep `PERL_HASH_SEED=0`, `PERL_PERTURB_KEYS=0`, and `LC_ALL=C` for reproducible benchmarks.
+4. Require variant equivalence checksums in `Local::Bench` so optimizations preserve exact output.
+5. Do not commit generated artifacts under `perf/`.
+6. Never raise regression thresholds just to silence a failing check. Investigate the root cause first.
+
+## Performance Quality Gate (`--perf`)
+
+Run the performance gate with:
+
+```bash
+nix develop --command ./scripts/verify-perl.sh --perf
+```
+
+To compare `HEAD` against a base commit locally:
+
+```bash
+PERF_BASE_SHA=origin/{{ default_branch }} nix develop --command ./scripts/verify-perl.sh --perf
+```
+
+When `PERF_BASE_SHA` is unset (or equals `HEAD`), `--perf` runs head benchmarks in report-only mode and writes `perf/REPORT.md` and `perf/summary.json`.
+
+### Gate Metrics and Thresholds
+
+Default mode: `{{ perf_gate }}`.
+
+| Metric | Source | Failure Rule |
+| :--- | :--- | :--- |
+| Estimated cycles (`est_cycles`) | Valgrind Cachegrind (`--cache-sim=yes`, `L1 + 5*LL + 35*RAM`) | Fails when head rises more than `+{{ perf_max_regression_pct }}%` over base (raw `Ir` is also reported). |
+| Wall time (`ns/op`) | `Local::Bench` (`CLOCK_MONOTONIC`, auto-calibrated trials) | Fails when **all three** hold: Mann-Whitney U `p < 0.01`, `|Cliff's δ| >= 0.33` (`δ > 0`), and head median is more than `+{{ perf_max_walltime_regression_pct }}%` slower. |
+
+Override locally with `PERF_GATE` (`both`, `cycles`, `walltime`, `report`), `PERF_MAX_CYCLES_PCT`, or `PERF_MAX_WALL_PCT`.
+
+`--perf` is not part of `--all` because it requires a quiet host and a distinct base commit for regression gating.
+
+## Benchmark Harness (`bench/`)
+
+`bench/lib/Local/Bench.pm` uses only Perl core modules. Define cases with named variants:
+
+```perl
+use {{ min_perl_version }};
+use FindBin qw($RealBin);
+use lib "$RealBin/lib", "$RealBin/../lib";
+use Local::Bench qw(run_suite);
+
+exit run_suite(
+    name  => 'feature',
+    cases => {
+        parse_line => {
+            check    => 1,
+            variants => {
+                baseline  => sub { ... },
+                optimized => sub { ... },
+            },
+        },
+    },
+);
+```
+
+Supported CLI flags: `--json FILE`, `--trials N`, `--min-time S`, `--fixed N`, `--case NAME` (repeatable), `--variant NAME` (repeatable), `--list-cases`, `--list-variants`, and `--measure-size`.
+
+## Function Records (`bench/records.json`) and Scaffolds
+
+Every exported function in `lib/**/*.pm` must have an entry in `bench/records.json` (`tracked` with at least one `bench` key, or `exempt` with a reason of at least 10 characters). `scripts/perf/check-records.pl` runs during `--lint`.
+
+```bash
+# Track a new exported function (creates/updates bench/NN-*.pl and records.json)
+./scripts/perf/new-function.pl {{ module_name }} my_function
+
+# Exempt a cold path (startup-only, error helper, trivial accessor)
+./scripts/perf/new-function.pl {{ module_name }} cold_helper --exempt "Startup-only helper"
+```
+
+## Performance Waivers
+
+A non-safety `Perl::Critic` rule may be waived only when measured gain meets the configured thresholds (rendered as constants in `scripts/perf/verify-waivers.pl`):
+
+- **Throughput:** `((median_ns(baseline) / median_ns(optimized)) - 1) * 100 >= {{ perf_waiver_min_gain_pct }}%` with Mann-Whitney U `p < 0.01` and Cliff's `δ <= -0.33`.
+- **Cycles:** `((est_cycles(baseline) / est_cycles(optimized)) - 1) * 100 >= {{ perf_waiver_min_gain_pct }}%`.
+- **RAM:** `Devel::Size::total_size(baseline) / total_size(optimized) >= {{ perf_waiver_min_ram_ratio }}x`.
+
+**Never waivable:** effective severity `5`, themes `security`, `certrule`, `certrec`, or `bugs`, and any Semgrep rule (`nosemgrep` fails lint). The `--security` gate runs `perlcritic --force` so no annotation is honored there.
+
+Required format (explanation comment within 3 lines above, >= 20 characters, fully qualified policy names, closed with `## use critic` within 60 lines if standalone):
+
+```perl
+# PERF-WAIVER(PW-001): C-style loop avoids a temporary list; +38% throughput (bench 01-core/sum_range)
+for ( my $i = 0; $i < $n; $i++ ) {  ## no critic (ControlStructures::ProhibitCStyleForLoops) PERF-WAIVER(PW-001)
+```
+
+Create a waiver and its differential fuzz skeleton with:
+
+```bash
+./scripts/perf/new-waiver.pl \
+  --function {{ module_name }}::my_function \
+  --file lib/{{ module_path }}.pm \
+  --rules ControlStructures::ProhibitCStyleForLoops \
+  --metric throughput \
+  --bench-case 01-core/my_function \
+  --reason "C-style loop avoids temporary list allocation in hot loop"
+```
+
+`check => 0` in `bench/*.pl` is allowed only on a waiver case that has an existing `fuzz_test` (for example, a RAM waiver where `baseline` returns an arrayref and `optimized` returns a packed string).
+
+## Differential Fuzzing (`xt/fuzz/`)
+
+`xt/lib/Local/Fuzz.pm` provides core-only seeded differential fuzzing:
+
+```perl
+use Local::Fuzz qw(edge_values fuzz_differential gen_int gen_string pick);
+
+fuzz_differential(
+    name      => 'normalize_port',
+    reference => \&ref_normalize_port,
+    candidate => \&normalize_port,
+    generator => sub ($i) { ... },
+);
+```
+
+`--deep` runs `xt/fuzz/` with `FUZZ_ITERATIONS=10000` (`100000` on scheduled CI). Replay any failure with:
+
+```bash
+FUZZ_SEED=<seed> FUZZ_ITERATIONS=10000 prove -Ilib -Ixt/lib xt/fuzz/<file>.t
+```
+
+## History and Trend Tracking (`perf/history.jsonl`)
+
+On default-branch pushes, CI appends a JSON line (`sha`, `ref`, `date`, `flake.lock` SHA-256 `toolchain`, `perl`, `cycles`, `wall`) to `perf/history.jsonl` (cached in CI, capped at 500 entries). Every run appends a report-only `### Trend (default-branch history)` section comparing against the latest and the best of the last 20 same-toolchain entries.
+
+Note: GitHub Actions can evict a cache after 7 days with no default-branch runs, which resets the trend history.
+
+## Deterministic Invariants (`xt/perf/`)
+
+`xt/perf/` runs only during `--perf` (not during `--lint`):
+
+- `xt/perf/01-leaks.t` — `Test::LeakTrace` `no_leaks_ok` checks on exported functions.
+- `xt/perf/02-regex-invariants.t` — `perl -Mre=debug` bytecode assertions (`SUSPEND` / `WHILEM`) and adversarial ReDoS timing checks.
+- `xt/perf/03-footprint.t` — `%INC` module count budget (`<= {{ perf_max_startup_modules }}`) and `Devel::Size::total_size` payload budget.
+
+## Helper Scripts and Modules
+
+| Path | Purpose |
+| :--- | :--- |
+| `bench/lib/Local/Bench.pm` | Core-only benchmark harness (`CLOCK_MONOTONIC`, equivalence checks, `--measure-size`, `--list-variants`). |
+| `bench/lib/Local/BenchStats.pm` | Shared non-parametric statistics (`median`, `pct_change`, `mann_whitney_u`). |
+| `bench/lib/Local/PerfPolicy.pm` | Shared `Perl::Critic` waiver policy checker and canonical `JSON::PP` helpers. |
+| `xt/lib/Local/Fuzz.pm` | Core-only differential fuzz helper and edge-value corpus. |
+| `scripts/perf/run-bench.sh` | Runs `bench/*.pl` pinned to CPU `${PERF_CPU:-0}` and writes `perf/bench-*.json`. |
+| `scripts/perf/count-cycles.sh` | Runs Cachegrind (`--cache-sim=yes --trace-children=yes`) per case, subtracts `--fixed 0` startup baseline, and writes `perf/cycles.json`. |
+| `scripts/perf/parse-cachegrind.pl` | Parses `events:` / `summary:` lines and computes `est_cycles`. |
+| `scripts/perf/startup.sh` | Measures module{% if project_type == 'script' %} and CLI script{% endif %} startup with `hyperfine` (report-only). |
+| `scripts/perf/compare-bench.pl` | Compares base vs head with estimated cycles, Mann-Whitney U, and Cliff's delta. Writes `perf/REPORT.md` and `perf/summary.json`. |
+| `scripts/perf/ab-compare.sh` | Runs same-job A/B comparison using a detached `git worktree`, alternating base and head per file. |
+| `scripts/perf/check-records.pl` | Validates `bench/records.json`, exported functions, waiver annotations, and `check => 0` rules during `--lint`. |
+| `scripts/perf/new-function.pl` | Scaffolds a benchmark case and `bench/records.json` entry for a new function. |
+| `scripts/perf/new-waiver.pl` | Scaffolds a waiver ledger entry and `xt/fuzz/` differential test skeleton. |
+| `scripts/perf/verify-waivers.pl` | Re-measures and enforces every waiver against the rendered gain thresholds during `--perf`. |
+| `scripts/perf/record-history.pl` | Appends default-branch `perf/history.jsonl` entries and emits the trend table in `perf/REPORT.md`. |
+| `scripts/perf/profile.sh` | Local-only `Devel::NYTProf` profiler. Writes HTML flame graphs to `perf/nytprof/index.html`. |
+
+## Extending `--perf` in Child Templates
+
+Add executable Bash scripts under `scripts/verify.d/perf/*.sh`. Write reports under `perf/` and return non-zero on failure.

@@ -66,6 +66,51 @@ min_coverage_branch:
   help: Minimum required Devel::Cover branch coverage percentage (0-100)
   validator: "{% if min_coverage_branch < 0 or min_coverage_branch > 100 %}min_coverage_branch must be between 0 and 100.{% endif %}"
 
+include_benchmarks:
+  type: bool
+  default: true
+  help: Generate bench/, xt/perf/, scripts/perf/ and the --perf gate
+
+perf_gate:
+  type: str
+  choices:
+    - both
+    - cycles
+    - walltime
+    - report
+  default: both
+  help: Blocking metric for --perf (both estimated cycles and wall time, one of them, or report only)
+
+perf_max_regression_pct:
+  type: int
+  default: 3
+  help: Maximum allowed cachegrind estimated-cycles regression percentage (0-100)
+  validator: "{% if perf_max_regression_pct < 0 or perf_max_regression_pct > 100 %}perf_max_regression_pct must be between 0 and 100.{% endif %}"
+
+perf_max_walltime_regression_pct:
+  type: int
+  default: 10
+  help: Maximum allowed statistically significant wall-time regression percentage (0-100)
+  validator: "{% if perf_max_walltime_regression_pct < 0 or perf_max_walltime_regression_pct > 100 %}perf_max_walltime_regression_pct must be between 0 and 100.{% endif %}"
+
+perf_max_startup_modules:
+  type: int
+  default: 50
+  help: Maximum allowed %INC module count when loading the primary module
+  validator: "{% if perf_max_startup_modules < 1 %}perf_max_startup_modules must be at least 1.{% endif %}"
+
+perf_waiver_min_gain_pct:
+  type: int
+  default: 5
+  help: Minimum throughput or estimated-cycles gain percentage required for a lint waiver (1-1000)
+  validator: "{% if perf_waiver_min_gain_pct < 1 or perf_waiver_min_gain_pct > 1000 %}perf_waiver_min_gain_pct must be between 1 and 1000.{% endif %}"
+
+perf_waiver_min_ram_ratio:
+  type: float
+  default: 1.5
+  help: Minimum baseline/optimized Devel::Size ratio required for a RAM lint waiver (>= 1.0)
+  validator: "{% if perf_waiver_min_ram_ratio < 1.0 %}perf_waiver_min_ram_ratio must be >= 1.0.{% endif %}"
+
 include_starter_code:
   type: bool
   default: true
@@ -104,3 +149,4 @@ _message_after_copy: |
          nix develop --command lefthook install
     4. Run all quality gates:
          nix develop --command ./scripts/verify-perl.sh --all
+         nix develop --command ./scripts/verify-perl.sh --perf

@@ -1,0 +1,58 @@
+name: Perl Performance Measurement
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  perf:
+    name: Benchmarks, Cachegrind Estimated Cycles, Startup, and Perf Invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Nix environment
+        uses: ./.github/actions/setup-nix-perl
+
+      - name: Restore performance history cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: perf/history.jsonl
+          key: perl-perf-history-${{ github.event.repository.default_branch }}-${{ github.run_id }}
+          restore-keys: perl-perf-history-${{ github.event.repository.default_branch }}-
+
+      - name: Run Perl performance gate
+        env:
+          PERF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PERF_RECORD_HISTORY: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: nix develop --command ./scripts/verify-perl.sh --perf
+
+      - name: Save performance history cache
+        if: always() && github.event_name == 'push' && hashFiles('perf/history.jsonl') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: perf/history.jsonl
+          key: perl-perf-history-${{ github.event.repository.default_branch }}-${{ github.run_id }}
+
+      - name: Publish Markdown summary
+        if: always()
+        run: |
+          if [ -f perf/REPORT.md ]; then
+            cat perf/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload performance artifacts
+        if: always() && hashFiles('perf/summary.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: perl-perf-metrics
+          path: perf/
+          retention-days: 30

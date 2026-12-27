@@ -10,6 +10,9 @@ stages:
   - unit
   - security
   - deep
+{%- if include_benchmarks %}
+  - perf
+{%- endif %}
 
 include:
   - local: .gitlab/ci/perl-base.yml
@@ -17,3 +20,6 @@ include:
   - local: .gitlab/ci/perl-unit.yml
   - local: .gitlab/ci/perl-security.yml
   - local: .gitlab/ci/perl-deep.yml
+{%- if include_benchmarks %}
+  - local: .gitlab/ci/perl-perf.yml
+{%- endif %}

@@ -81,6 +81,8 @@
           "local/**"
           "nytprof/**"
           "nytprof.out"
+          "perf/**"
+          "cachegrind.out.*"
           "scripts/new-worktree.sh"
           "scripts/verify.sh"
           "*.sarif"

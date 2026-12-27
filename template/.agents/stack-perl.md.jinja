@@ -6,8 +6,61 @@
 - Unit and seeded property tests (`yath` + `Test2::V0`): `./scripts/verify-perl.sh --unit`
 - Security SAST, CPAN audit, OPA policy, SBOM, and Trivy scan: `./scripts/verify-perl.sh --security`
 - Deep `Devel::Cover` threshold and `Perl::MinimumVersion` check: `./scripts/verify-perl.sh --deep`
-- Full gate: `./scripts/verify-perl.sh --all`
+- Performance benchmarks, Cachegrind estimated cycles, startup, and `xt/perf/` invariants: `./scripts/verify-perl.sh --perf`
+- Full gate (excludes `--perf`): `./scripts/verify-perl.sh --all`
 - Format Nix, Shell, TOML, and Perl files: `nix fmt`
+
+## Performance
+
+- Measure before you optimize. Do not guess bottlenecks.
+- Find matching guides via `perl/<category>/README.md` in `to-be-continuous/improvements-guideline`.
+- Add a benchmark case in `bench/` with `check => 1` (equivalence checksum) for every optimization, and add deterministic invariants (regex bytecode, leaks, `%INC`, or `Devel::Size`) in `xt/perf/` when relevant.
+- Run the guide's verification command after each optimization.
+- Never raise `perf_max_regression_pct`, `perf_max_walltime_regression_pct`, or `perf_max_startup_modules` to silence a regression.
+{%- if include_benchmarks %}
+
+## Adding a New Function
+
+1. Write the code, POD, and `Test2::V0` unit or property tests in `t/`.
+2. Run `./scripts/perf/new-function.pl <Module> <function>`, or use `--exempt "<reason>"` only for cold paths (startup-only, error paths, trivial accessors).
+3. Replace the `TODO` input in the generated benchmark case with realistic data.
+4. Add `no_leaks_ok` to `xt/perf/01-leaks.t`, and add the function's regexes to `xt/perf/02-regex-invariants.t`.
+5. For parsers or functions on untrusted input, add a differential fuzz test in `xt/fuzz/`.
+6. Run `nix fmt`, `./scripts/verify-perl.sh --lint`, `--unit`, `--deep`, and `--perf`.
+7. A new benchmark case shows `new` in its first PR and is gated after merge.
+8. Keep `bench/records.json` as the source of truth. Do not rename case keys without a good reason.
+
+## Performance Waivers (Lint Exceptions)
+
+- **When allowed:** Only when a measured gain meets the rendered thresholds: `>= {{ perf_waiver_min_gain_pct }}%` throughput (with `p < 0.01`, Cliff's `δ <= -0.33`) or estimated-cycles gain, or `>= {{ perf_waiver_min_ram_ratio }}x` less RAM (`Devel::Size::total_size`).
+- **Never waivable:** Any `Perl::Critic` policy with effective severity `5`, or any policy with theme `security`, `certrule`, `certrec`, or `bugs`. Semgrep rules can never be waived (`nosemgrep` fails lint). The `--security` gate runs `perlcritic --force` and ignores all annotations.
+- **Required comment format:** Put an explanation comment within 3 lines above the annotation (at least 20 characters). Use fully qualified policy names and a `PERF-WAIVER(PW-NNN)` tag. Standalone annotations must close with `## use critic` in the same subroutine (at most 60 lines later):
+
+```perl
+# PERF-WAIVER(PW-001): C-style loop avoids a temporary list; +38% throughput (bench 01-core/sum_range)
+for ( my $i = 0; $i < $n; $i++ ) {  ## no critic (ControlStructures::ProhibitCStyleForLoops) PERF-WAIVER(PW-001)
+```
+
+- **Workflow:** Run `./scripts/perf/new-waiver.pl --function Mod::fn --file lib/... --rules Cat::Policy --metric throughput|cycles|ram --bench-case file/case --reason "..."`. Rename the bench case variants to `baseline` and `optimized`. Implement the lint-clean reference in the generated `xt/fuzz/<PW-NNN>-*.t` file.
+- `check => 0` in `bench/*.pl` is allowed only on a waiver case whose `fuzz_test` exists.
+- `--perf` re-verifies every waiver on every run via `scripts/perf/verify-waivers.pl`. If a waiver drops below its threshold, remove the waiver and restore lint-compliant code.
+- Never lower thresholds or edit the constants in `scripts/perf/verify-waivers.pl`.
+
+## Fuzzing Waived Functions
+
+- Every waiver requires a differential fuzz test in `xt/fuzz/` comparing the shipped function against a lint-clean reference with `Local::Fuzz::fuzz_differential`.
+- Default depth is `10000` iterations in `--deep` and `100000` on scheduled CI.
+- Keep the `edge_values()` corpus and add domain edge cases (boundaries, Unicode, huge inputs, malformed data).
+- Replay a failure with `FUZZ_SEED=<seed> FUZZ_ITERATIONS=<n> prove -Ilib -Ixt/lib xt/fuzz/<file>.t`.
+- Fuzz any function that processes untrusted input, even without a waiver.
+
+## Performance Records
+
+- `bench/records.json` is the committed registry of exported functions and waivers.
+- CI persists `perf/history.jsonl` on the default branch in the CI cache.
+- Every PR report includes a report-only trend table comparing against the latest and the best of the last 20 same-toolchain default-branch runs.
+- To check release-level drift, run `PERF_BASE_SHA="$(git describe --tags --abbrev=0)" PERF_GATE=report ./scripts/verify-perl.sh --perf`.
+{%- endif %}
 
 ## Strict Modern Perl Rules (Zero Tolerance)
 

@@ -1,0 +1,418 @@
+package Local::Bench;
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp         qw(croak);
+use Config       qw(%Config);
+use Exporter     qw(import);
+use Getopt::Long qw(GetOptionsFromArray);
+use JSON::PP     ();
+use List::Util   qw(min);
+use POSIX        qw(uname);
+use Time::HiRes  qw(CLOCK_MONOTONIC clock_gettime);
+
+our $VERSION   = '0.1.0';
+our @EXPORT_OK = qw(run_suite);
+
+my $DEFAULT_TRIALS   = 15;
+my $DEFAULT_MIN_TIME = 0.05;
+my $MAX_CALIB_ITERS  = 10_000_000;
+my $NS_PER_SEC       = 1_000_000_000.0;
+my $SINK;
+
+sub _median (@values) {
+    my @sorted = sort { $a <=> $b } @values;
+    my $n      = scalar @sorted;
+    if ( $n == 0 ) {
+        return 0.0;
+    }
+    my $mid = int( $n / 2 );
+    if ( $n % 2 == 1 ) {
+        return 0.0 + $sorted[$mid];
+    }
+    return ( $sorted[ $mid - 1 ] + $sorted[$mid] ) / 2.0;
+}
+
+sub _mad (@values) {
+    my $med = _median(@values);
+    my @dev = map { abs( $_ - $med ) } @values;
+    return _median(@dev);
+}
+
+sub _read_cpu_model () {
+    my $model = 'unknown';
+    if ( !-r '/proc/cpuinfo' ) {
+        return $model;
+    }
+    open my $fh, '<:encoding(UTF-8)', '/proc/cpuinfo';
+    while ( my $line = <$fh> ) {
+        if ( $line =~ /\A model \s+ name \s* : \s* (.+?) \s* \z/msx ) {
+            $model = $1;
+            last;
+        }
+    }
+    close $fh;
+    return $model;
+}
+
+sub _read_git_sha () {
+    if ( defined $ENV{PERF_GIT_SHA} && $ENV{PERF_GIT_SHA} ne q{} ) {
+        return $ENV{PERF_GIT_SHA};
+    }
+    my $sha = 'unknown';
+    try {
+        open my $fh, '-|:encoding(UTF-8)', 'git', 'rev-parse', 'HEAD';
+        my $line = <$fh>;
+        if ( close($fh) && defined $line ) {
+            $line =~ s/\s+\z//msx;
+            if ( $line ne q{} ) {
+                $sha = $line;
+            }
+        }
+    } catch ($err) {
+        $sha = 'unknown';
+    }
+    return $sha;
+}
+
+sub _parse_opts (@argv) {
+    my %opts = (
+        json          => undef,
+        trials        => $DEFAULT_TRIALS,
+        min_time      => $DEFAULT_MIN_TIME,
+        fixed         => undef,
+        cases         => [],
+        variants      => [],
+        list_cases    => 0,
+        list_variants => 0,
+        measure_size  => 0,
+    );
+    my $ok = GetOptionsFromArray(
+        \@argv,
+        'json=s'        => \$opts{json},
+        'trials=i'      => \$opts{trials},
+        'min-time=f'    => \$opts{min_time},
+        'fixed=i'       => \$opts{fixed},
+        'case=s@'       => \$opts{cases},
+        'variant=s@'    => \$opts{variants},
+        'list-cases'    => \$opts{list_cases},
+        'list-variants' => \$opts{list_variants},
+        'measure-size'  => \$opts{measure_size},
+    );
+    if ( !$ok ) {
+        croak 'Invalid benchmark CLI options';
+    }
+    if ( $opts{trials} < 1 ) {
+        croak '--trials must be >= 1';
+    }
+    if ( $opts{min_time} <= 0 ) {
+        croak '--min-time must be > 0';
+    }
+    if ( defined $opts{fixed} && $opts{fixed} < 0 ) {
+        croak '--fixed must be >= 0';
+    }
+    return \%opts;
+}
+
+sub _selected_cases ( $cases, $filters ) {
+    my @all = sort keys %{$cases};
+    if ( !@{$filters} ) {
+        return @all;
+    }
+    my %wanted = map { $_ => 1 } @{$filters};
+    return grep { $wanted{$_} } @all;
+}
+
+sub _selected_variants ( $variants, $filters ) {
+    my @all = sort keys %{$variants};
+    if ( !@{$filters} ) {
+        return @all;
+    }
+    my %wanted = map { $_ => 1 } @{$filters};
+    return grep { $wanted{$_} } @all;
+}
+
+sub _time_batch ( $code, $iters ) {
+    my $result;
+    my $t0 = clock_gettime(CLOCK_MONOTONIC);
+    for ( 1 .. $iters ) {
+        $result = $code->();
+    }
+    my $t1 = clock_gettime(CLOCK_MONOTONIC);
+    $SINK = $result;
+    return ( $t1 - $t0, $result );
+}
+
+sub _calibrate_iters ( $code, $min_time ) {
+    my $iters = 1;
+    while ( $iters < $MAX_CALIB_ITERS ) {
+        my ( $elapsed, undef ) = _time_batch( $code, $iters );
+        if ( $elapsed >= $min_time ) {
+            return $iters;
+        }
+        if ( $elapsed <= 0 ) {
+            $iters *= 10;
+        } else {
+            my $next = int( $iters * ( $min_time / $elapsed ) * 1.1 ) + 1;
+            $iters = $next > $iters * 2 ? $next : $iters * 2;
+        }
+    }
+    return $MAX_CALIB_ITERS;
+}
+
+sub _run_fixed ( $code, $iters ) {
+    if ( $iters == 0 ) {
+        return;
+    }
+    my $result;
+    for ( 1 .. $iters ) {
+        $result = $code->();
+    }
+    $SINK = $result;
+    return $result;
+}
+
+sub _check_equivalence ( $encoder, $ctx ) {
+    my $digest = $encoder->encode( $ctx->{value} );
+    if ( !defined $ctx->{expected} ) {
+        return $digest;
+    }
+    if ( $digest ne $ctx->{expected} ) {
+        croak "Equivalence check failed for $ctx->{case}/$ctx->{variant}: "
+            . "$digest != $ctx->{expected}";
+    }
+    return $ctx->{expected};
+}
+
+sub _write_json ( $encoder, $path, $payload ) {
+    my $text = $encoder->encode($payload);
+    open my $fh, '>:encoding(UTF-8)', $path;
+    print {$fh} $text, "\n";
+    close $fh;
+    return;
+}
+
+sub _measure_case_sizes ( $case_name, $spec, $opts, $encoder ) {
+    require Devel::Size;
+    my $variants = $spec->{variants} // croak "Case $case_name missing variants";
+    my $do_check = exists $spec->{check} ? $spec->{check} : 1;
+    my @vnames   = _selected_variants( $variants, $opts->{variants} );
+    my $expected;
+    my %sizes;
+
+    for my $vname (@vnames) {
+        my $val = $variants->{$vname}->();
+        if ($do_check) {
+            $expected = _check_equivalence(
+                $encoder,
+                {
+                    case     => $case_name,
+                    expected => $expected,
+                    value    => $val,
+                    variant  => $vname,
+                }
+            );
+        }
+        $sizes{"$case_name/$vname"} = 0 + Devel::Size::total_size($val);
+    }
+    return \%sizes;
+}
+
+sub _run_case ( $case_name, $spec, $opts, $encoder ) {
+    my $variants = $spec->{variants} // croak "Case $case_name missing variants";
+    my $do_check = exists $spec->{check} ? $spec->{check} : 1;
+    my @vnames   = _selected_variants( $variants, $opts->{variants} );
+    my $expected;
+    my %results;
+
+    for my $vname (@vnames) {
+        my $code = $variants->{$vname};
+        my $key  = "$case_name/$vname";
+        if ( defined $opts->{fixed} ) {
+            my $val = _run_fixed( $code, $opts->{fixed} );
+            if ( $do_check && $opts->{fixed} > 0 ) {
+                $expected = _check_equivalence(
+                    $encoder,
+                    {
+                        case     => $case_name,
+                        expected => $expected,
+                        value    => $val,
+                        variant  => $vname,
+                    }
+                );
+            }
+            next;
+        }
+
+        my ( undef, $warm_val ) = _time_batch( $code, 1 );
+        if ($do_check) {
+            $expected = _check_equivalence(
+                $encoder,
+                {
+                    case     => $case_name,
+                    expected => $expected,
+                    value    => $warm_val,
+                    variant  => $vname,
+                }
+            );
+        }
+        my $iters = _calibrate_iters( $code, $opts->{min_time} );
+        my @samples;
+        for ( 1 .. $opts->{trials} ) {
+            my ( $elapsed, undef ) = _time_batch( $code, $iters );
+            push @samples, ( $elapsed * $NS_PER_SEC ) / $iters;
+        }
+        $results{$key} = {
+            samples_ns => \@samples,
+            median_ns  => _median(@samples),
+            mad_ns     => _mad(@samples),
+            min_ns     => min(@samples),
+            iterations => 0 + $iters,
+        };
+    }
+
+    return \%results;
+}
+
+sub _handle_measure_size ( $name, $cases, $selected, $opts ) {
+    my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);
+    my %sizes;
+    for my $case_name ( @{$selected} ) {
+        my $res = _measure_case_sizes( $case_name, $cases->{$case_name}, $opts, $encoder );
+        for my $key ( keys %{$res} ) {
+            $sizes{$key} = $res->{$key};
+        }
+    }
+    my $size_payload = { suite => $name, sizes => \%sizes };
+    if ( defined $opts->{json} ) {
+        _write_json( $encoder, $opts->{json}, $size_payload );
+    } else {
+        say $encoder->encode($size_payload);
+    }
+    return 0;
+}
+
+sub _print_listing ( $cases, $selected, $opts ) {
+    if ( $opts->{list_cases} ) {
+        for my $case_name ( @{$selected} ) {
+            say $case_name;
+        }
+        return 1;
+    }
+    if ( $opts->{list_variants} ) {
+        for my $case_name ( @{$selected} ) {
+            my $variants = $cases->{$case_name}{variants} // {};
+            for my $vname ( _selected_variants( $variants, $opts->{variants} ) ) {
+                say "$case_name/$vname";
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+sub run_suite (%args) {
+    my $name  = $args{name}  // croak 'run_suite requires name';
+    my $cases = $args{cases} // croak 'run_suite requires cases';
+    my $opts  = _parse_opts(@ARGV);
+
+    my @selected = _selected_cases( $cases, $opts->{cases} );
+    if ( _print_listing( $cases, \@selected, $opts ) ) {
+        return 0;
+    }
+    if ( $opts->{measure_size} ) {
+        return _handle_measure_size( $name, $cases, \@selected, $opts );
+    }
+
+    my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);
+    my %all_results;
+    for my $case_name (@selected) {
+        my $res = _run_case( $case_name, $cases->{$case_name}, $opts, $encoder );
+        for my $key ( keys %{$res} ) {
+            $all_results{$key} = $res->{$key};
+        }
+    }
+
+    if ( defined $opts->{fixed} ) {
+        return 0;
+    }
+
+    my ( $sysname, undef, $release, undef, $machine ) = uname();
+    my $payload = {
+        suite => $name,
+        perl  => {
+            version    => "$^V",
+            archname   => $Config{archname}   // 'unknown',
+            usethreads => $Config{usethreads} // 'undef',
+            optimize   => $Config{optimize}   // 'unknown',
+        },
+        host => {
+            cpu_model => _read_cpu_model(),
+            kernel    => "$sysname $release $machine",
+        },
+        git_sha => _read_git_sha(),
+        env     => {
+            PERL_HASH_SEED => $ENV{PERL_HASH_SEED} // 'unset',
+        },
+        cases => \%all_results,
+    };
+
+    if ( defined $opts->{json} ) {
+        _write_json( $encoder, $opts->{json}, $payload );
+    } else {
+        for my $key ( sort keys %all_results ) {
+            my $r = $all_results{$key};
+            printf "%s: median=%.2f ns/op mad=%.2f min=%.2f iters=%d\n",
+                $key, $r->{median_ns}, $r->{mad_ns}, $r->{min_ns}, $r->{iterations};
+        }
+    }
+
+    return 0;
+}
+
+__END__
+
+=encoding UTF-8
+
+=head1 NAME
+
+Local::Bench - Minimal core-only Perl benchmark harness
+
+=head1 SYNOPSIS
+
+    use {{ min_perl_version }};
+    use Local::Bench qw(run_suite);
+
+    exit run_suite(
+        name  => 'core',
+        cases => {
+            example => {
+                check    => 1,
+                variants => {
+                    baseline  => sub { ... },
+                    optimized => sub { ... },
+                },
+            },
+        },
+    );
+
+=head1 DESCRIPTION
+
+C<Local::Bench> measures Perl functions with C<Time::HiRes::clock_gettime(CLOCK_MONOTONIC)>,
+automatic iteration calibration, warmup runs, and JSON equivalence checksums across
+variants. It depends only on Perl core modules.
+
+=head1 FUNCTIONS
+
+=head2 run_suite
+
+    my $exit_code = run_suite(name => $suite_name, cases => \%cases);
+
+Parses command-line flags (C<--json>, C<--trials>, C<--min-time>, C<--fixed>,
+C<--case>, C<--variant>, C<--list-cases>, C<--list-variants>, and
+C<--measure-size>), runs selected benchmark cases, checks variant equivalence
+when C<check> is true (the default), and emits text or JSON output.
+
+=cut

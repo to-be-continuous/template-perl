@@ -1,0 +1,114 @@
+package Local::PerfPolicy;
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Exporter     qw(import);
+use JSON::PP     ();
+use Perl::Critic ();
+
+our $VERSION   = '0.1.0';
+our @EXPORT_OK = qw(
+    is_valid_fq_policy
+    json_encoder
+    load_json_file
+    non_waivable_policies
+    write_json_file
+);
+
+my %FORBIDDEN_THEMES = map { $_ => 1 } qw(security certrule certrec bugs);
+my $MIN_LOCKED_SEV   = 5;
+
+sub json_encoder () {
+    return JSON::PP->new->canonical(1)->pretty(1)->indent_length(2);
+}
+
+sub load_json_file ($path) {
+    open my $fh, '<:raw', $path;
+    my $raw = do { local $/ = undef; <$fh> };
+    close $fh;
+    return JSON::PP::decode_json($raw);
+}
+
+sub write_json_file ( $path, $data ) {
+    my $text = json_encoder()->encode($data);
+    open my $fh, '>:encoding(UTF-8)', $path;
+    print {$fh} $text;
+    close $fh;
+    return;
+}
+
+sub is_valid_fq_policy ($name) {
+    return defined $name && $name =~ /\A [A-Z][A-Za-z0-9_]* :: [A-Z][A-Za-z0-9_]* \z/msx;
+}
+
+sub non_waivable_policies ( $profile = '.perlcriticrc' ) {
+    my $critic = Perl::Critic->new( -profile => $profile );
+    my %blocked;
+    for my $policy ( $critic->policies ) {
+        my $full = ref $policy;
+        $full =~ s/\A Perl::Critic::Policy:://msx;
+        my $sev     = $policy->get_severity;
+        my @themes  = $policy->get_themes;
+        my @reasons = ();
+        if ( $sev >= $MIN_LOCKED_SEV ) {
+            push @reasons, "severity $sev";
+        }
+        for my $theme (@themes) {
+            if ( $FORBIDDEN_THEMES{$theme} ) {
+                push @reasons, "theme $theme";
+            }
+        }
+        if (@reasons) {
+            $blocked{$full} = join ', ', @reasons;
+        }
+    }
+    return \%blocked;
+}
+
+__END__
+
+=encoding UTF-8
+
+=head1 NAME
+
+Local::PerfPolicy - Shared Perl::Critic waiver policy and JSON helpers
+
+=head1 SYNOPSIS
+
+    use Local::PerfPolicy qw(is_valid_fq_policy non_waivable_policies);
+
+    my $blocked = non_waivable_policies('.perlcriticrc');
+
+=head1 DESCRIPTION
+
+Inspects the active C<.perlcriticrc> via the C<Perl::Critic> API and identifies
+policies that can never be waived for performance (effective severity 5 or theme
+in C<security>, C<certrule>, C<certrec>, or C<bugs>). Also provides canonical
+C<JSON::PP> file helpers for C<bench/records.json>.
+
+=head1 FUNCTIONS
+
+=head2 json_encoder
+
+Returns a canonical, pretty C<JSON::PP> encoder with 2-space indentation.
+
+=head2 load_json_file
+
+Reads and decodes a JSON file from disk.
+
+=head2 write_json_file
+
+Encodes and writes data to a JSON file using UTF-8.
+
+=head2 is_valid_fq_policy
+
+Returns true when the argument is a fully qualified C<Category::PolicyName>.
+
+=head2 non_waivable_policies
+
+Returns a hashref mapping each non-waivable policy name to the reason it cannot
+be waived.
+
+=cut

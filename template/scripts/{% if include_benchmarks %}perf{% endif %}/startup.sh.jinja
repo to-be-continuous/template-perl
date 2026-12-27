@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PERL_HASH_SEED=0
+export PERL_PERTURB_KEYS=0
+export LC_ALL=C
+
+out_dir="perf"
+if [[ ${1:-} == "--out-dir" ]]; then
+  out_dir="$2"
+fi
+mkdir -p "$out_dir"
+
+{%- if include_starter_code %}
+commands=("perl -Ilib -M{{ module_name }} -e1")
+{%- if project_type == 'script' %}
+commands+=("perl -Ilib script/{{ project_name }}.pl --name Ada")
+{%- endif %}
+
+if ! command -v hyperfine >/dev/null 2>&1; then
+  echo "hyperfine not found; skipping startup measurement" >&2
+  exit 0
+fi
+
+hyperfine --warmup 3 --runs 20 --export-json "${out_dir}/startup.json" "${commands[@]}" || {
+  echo "Startup measurement failed (report-only; continuing)" >&2
+  exit 0
+}
+{%- else %}
+echo "No starter module; skipping startup measurement"
+{%- endif %}

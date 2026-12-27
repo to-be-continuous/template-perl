@@ -1,0 +1,162 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use Getopt::Long qw(GetOptionsFromArray);
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::PerfPolicy qw(load_json_file write_json_file);
+
+my $RECORDS_PATH = 'bench/records.json';
+my $MARKER       = '# perf:new-cases-above';
+
+sub _slugify ($mod) {
+    my $slug = lc $mod;
+    $slug =~ s/::/-/gmsx;
+    $slug =~ s/[^a-z0-9-]+/-/gmsx;
+    $slug =~ s/-+/-/gmsx;
+    $slug =~ s/\A - | - \z//gmsx;
+    return $slug;
+}
+
+sub _slurp ($path) {
+    open my $fh, '<:encoding(UTF-8)', $path;
+    my $text = do { local $/ = undef; <$fh> };
+    close $fh;
+    return $text;
+}
+
+sub _write_text ( $path, $text ) {
+    open my $fh, '>:encoding(UTF-8)', $path;
+    print {$fh} $text;
+    close $fh;
+    return;
+}
+
+sub _find_or_create_bench ($mod) {
+    opendir( my $dh, 'bench' );
+    my @files =
+        sort grep { /\A [0-9]+ - .+ [.]pl \z/msx && -e "bench/$_" && !-d "bench/$_" } readdir $dh;
+    closedir $dh;
+
+    my $max_num = 0;
+    for my $name (@files) {
+        if ( $name =~ /\A ([0-9]+) -/msx && $1 > $max_num ) {
+            $max_num = 0 + $1;
+        }
+        my $content = _slurp("bench/$name");
+        if ( $content =~ /\A [#] \s* perf:module \s+ \Q$mod\E \s* \z/msxm ) {
+            my $stem = $name;
+            $stem =~ s/[.]pl \z//msx;
+            return ( "bench/$name", $stem );
+        }
+    }
+
+    my $next_num = sprintf '%02d', $max_num + 1;
+    my $slug     = _slugify($mod);
+    my $stem     = "${next_num}-${slug}";
+    my $path     = "bench/${stem}.pl";
+    my $template = <<"EOF";
+#!/usr/bin/env perl
+
+# perf:module $mod
+
+use {{ min_perl_version }};
+use utf8;
+
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), 'lib' ),
+    File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, 'lib' );
+
+use Local::Bench qw(run_suite);
+
+use $mod ();
+
+exit run_suite(
+    name  => '$slug',
+    cases => {
+        $MARKER
+    },
+);
+EOF
+    _write_text( $path, $template );
+    return ( $path, $stem );
+}
+
+sub _insert_case ( $path, $mod, $fn ) {
+    my $content = _slurp($path);
+    my $snippet = <<"EOF";
+        $fn => {
+            check    => 1,
+            variants => {
+                current => sub { return ${mod}::${fn}('TODO: realistic input'); },
+            },
+        },
+        $MARKER
+EOF
+    if ( $content !~ s/^[ \t]*\Q$MARKER\E[ \t]*\n/$snippet/msx ) {
+        croak "Marker '$MARKER' not found in $path";
+    }
+    _write_text( $path, $content );
+    return;
+}
+
+sub main (@argv) {
+    binmode STDOUT, ':encoding(UTF-8)';
+
+    my $exempt;
+    my $ok = GetOptionsFromArray( \@argv, 'exempt=s' => \$exempt );
+    if ( !$ok || scalar @argv != 2 ) {
+        croak "Usage: $0 Module::Name function [--exempt \"reason\"]";
+    }
+    my ( $mod, $fn ) = @argv;
+    my $fq = "${mod}::${fn}";
+
+    my $records = load_json_file($RECORDS_PATH);
+    if ( exists $records->{functions}{$fq} ) {
+        croak "Record already exists for $fq in $RECORDS_PATH";
+    }
+
+    if ( defined $exempt ) {
+        if ( length($exempt) < 10 ) {
+            croak '--exempt reason must be at least 10 characters';
+        }
+        $records->{functions}{$fq} = {
+            status => 'exempt',
+            reason => $exempt,
+            notes  => q{},
+        };
+        write_json_file( $RECORDS_PATH, $records );
+        say "Added exempt record for $fq";
+        return 0;
+    }
+
+    my ( $bench_path, $stem ) = _find_or_create_bench($mod);
+    _insert_case( $bench_path, $mod, $fn );
+    $records->{functions}{$fq} = {
+        status => 'tracked',
+        bench  => ["${stem}/${fn}"],
+        fuzz   => [],
+        notes  => q{},
+    };
+    write_json_file( $RECORDS_PATH, $records );
+
+    say "Added tracked record for $fq in $RECORDS_PATH";
+    say "Inserted benchmark case '${stem}/${fn}' in $bench_path";
+    say 'Next steps:';
+    say '  1. Replace the TODO input with realistic data.';
+    say '  2. Run: nix fmt';
+    say "  3. Add no_leaks_ok for $fn in xt/perf/01-leaks.t if applicable.";
+    say '  4. Run: ./scripts/verify-perl.sh --lint && ./scripts/verify-perl.sh --perf';
+    return 0;
+}
+
+exit main(@ARGV) unless caller;
