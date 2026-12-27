@@ -3,14 +3,18 @@
 use {{ min_perl_version }};
 use utf8;
 use autodie;
-use Carp         qw(croak);
+use Carp           qw(croak);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP     ();
-use POSIX        qw(erfc);
+use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
+
+use Local::BenchStats qw(mann_whitney_u median pct_change);
 
 my $ALPHA_P_VALUE    = 0.01;
 my $MIN_CLIFFS_DELTA = 0.33;
-my $SQRT2            = sqrt(2.0);
 
 sub read_json ($path) {
     open my $fh, '<:raw', $path;
@@ -24,72 +28,6 @@ sub write_text ( $path, $content ) {
     print {$fh} $content;
     close $fh;
     return;
-}
-
-sub median (@values) {
-    my @sorted = sort { $a <=> $b } @values;
-    my $n      = scalar @sorted;
-    if ( $n == 0 ) {
-        return 0.0;
-    }
-    my $mid = int( $n / 2 );
-    if ( $n % 2 == 1 ) {
-        return 0.0 + $sorted[$mid];
-    }
-    return ( $sorted[ $mid - 1 ] + $sorted[$mid] ) / 2.0;
-}
-
-sub mann_whitney_u ( $base_ref, $head_ref ) {
-    my $n1 = scalar @{$base_ref};
-    my $n2 = scalar @{$head_ref};
-    my $n  = $n1 + $n2;
-    if ( $n1 == 0 || $n2 == 0 ) {
-        return ( 1.0, 0.0 );
-    }
-
-    my @pooled;
-    for my $v ( @{$base_ref} ) {
-        push @pooled, [ 0.0 + $v, 0 ];
-    }
-    for my $v ( @{$head_ref} ) {
-        push @pooled, [ 0.0 + $v, 1 ];
-    }
-    @pooled = sort { $a->[0] <=> $b->[0] } @pooled;
-
-    my $r2       = 0.0;
-    my $tie_term = 0.0;
-    my $i        = 0;
-    while ( $i < $n ) {
-        my $j = $i + 1;
-        while ( $j < $n && $pooled[$j][0] == $pooled[$i][0] ) {
-            $j++;
-        }
-        my $avg_rank = ( ( $i + 1 ) + $j ) / 2.0;
-        my $tie_size = $j - $i;
-        if ( $tie_size > 1 ) {
-            $tie_term += ( $tie_size**3 ) - $tie_size;
-        }
-        for my $k ( $i .. $j - 1 ) {
-            if ( $pooled[$k][1] == 1 ) {
-                $r2 += $avg_rank;
-            }
-        }
-        $i = $j;
-    }
-
-    my $u2     = $r2 - ( $n2 * ( $n2 + 1 ) / 2.0 );
-    my $mean_u = ( $n1 * $n2 ) / 2.0;
-    my $delta  = ( ( 2.0 * $u2 ) / ( $n1 * $n2 ) ) - 1.0;
-
-    my $tie_adj = $n > 1 ? $tie_term / ( $n * ( $n - 1 ) ) : 0.0;
-    my $var_u   = ( ( $n1 * $n2 ) / 12.0 ) * ( ( $n + 1 ) - $tie_adj );
-    if ( $var_u <= 0 ) {
-        return ( 1.0, $delta );
-    }
-
-    my $z = ( $u2 - $mean_u ) / sqrt($var_u);
-    my $p = erfc( abs($z) / $SQRT2 );
-    return ( $p, $delta );
 }
 
 sub load_wall_dir ($dir) {
@@ -118,13 +56,6 @@ sub load_cycles_dir ($dir) {
         return {};
     }
     return read_json($path);
-}
-
-sub pct_change ( $base, $head ) {
-    if ( !defined $base || $base == 0 ) {
-        return;
-    }
-    return ( ( $head - $base ) / $base ) * 100.0;
 }
 
 sub evaluate_cycles ( $base_cycles, $head_cycles, $cfg ) {

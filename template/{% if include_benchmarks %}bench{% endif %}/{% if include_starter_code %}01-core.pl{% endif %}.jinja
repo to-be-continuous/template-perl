@@ -1,5 +1,7 @@
 #!/usr/bin/env perl
 
+# perf:module {{ module_name }}
+
 use {{ min_perl_version }};
 use utf8;
 
@@ -69,5 +71,6 @@ exit run_suite(
                 bare  => sub { return bare_format_greeting('  Ada  '); },
             },
         },
+        # perf:new-cases-above
     },
 );

@@ -99,6 +99,18 @@ perf_max_startup_modules:
   help: Maximum allowed %INC module count when loading the primary module
   validator: "{% if perf_max_startup_modules < 1 %}perf_max_startup_modules must be at least 1.{% endif %}"
 
+perf_waiver_min_gain_pct:
+  type: int
+  default: 5
+  help: Minimum throughput or estimated-cycles gain percentage required for a lint waiver (1-1000)
+  validator: "{% if perf_waiver_min_gain_pct < 1 or perf_waiver_min_gain_pct > 1000 %}perf_waiver_min_gain_pct must be between 1 and 1000.{% endif %}"
+
+perf_waiver_min_ram_ratio:
+  type: float
+  default: 1.5
+  help: Minimum baseline/optimized Devel::Size ratio required for a RAM lint waiver (>= 1.0)
+  validator: "{% if perf_waiver_min_ram_ratio < 1.0 %}perf_waiver_min_ram_ratio must be >= 1.0.{% endif %}"
+
 include_starter_code:
   type: bool
   default: true
