@@ -133,10 +133,12 @@ sub _verify_ram ( $entry, $tmp ) {
         $json_path );
     my $data  = load_json_file($json_path);
     my $sizes = $data->{sizes} // {};
-    my $base_bytes = 0 + ( $sizes->{"${case}/baseline"}  // croak "Missing size for ${case}/baseline" );
-    my $opt_bytes  = 0 + ( $sizes->{"${case}/optimized"} // croak "Missing size for ${case}/optimized" );
-    my $ratio      = $opt_bytes > 0 ? ( $base_bytes / $opt_bytes ) : 0.0;
-    my $ok         = ( $opt_bytes > 0 && $ratio >= $MIN_RAM_RATIO );
+    my $base_bytes =
+        0 + ( $sizes->{"${case}/baseline"} // croak "Missing size for ${case}/baseline" );
+    my $opt_bytes =
+        0 + ( $sizes->{"${case}/optimized"} // croak "Missing size for ${case}/optimized" );
+    my $ratio = $opt_bytes > 0 ? ( $base_bytes / $opt_bytes ) : 0.0;
+    my $ok    = ( $opt_bytes > 0 && $ratio >= $MIN_RAM_RATIO );
     return {
         measured  => sprintf( '%.2fx (%d -> %d bytes)', $ratio, $base_bytes, $opt_bytes ),
         threshold => ">=${MIN_RAM_RATIO}x",

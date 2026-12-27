@@ -104,8 +104,8 @@ sub _append_entry ($ctx) {
     my $perf_dir     = $ctx->{perf_dir};
     my $entries      = $ctx->{entries};
     my $toolchain    = $ctx->{toolchain};
-    my $sha = $ENV{GITHUB_SHA} // $ENV{CI_COMMIT_SHA} // _read_git( 'rev-parse', 'HEAD' );
-    my $ref = $ENV{GITHUB_REF_NAME} // $ENV{CI_COMMIT_REF_NAME}
+    my $sha          = $ENV{GITHUB_SHA} // $ENV{CI_COMMIT_SHA} // _read_git( 'rev-parse', 'HEAD' );
+    my $ref          = $ENV{GITHUB_REF_NAME} // $ENV{CI_COMMIT_REF_NAME}
         // _read_git( 'rev-parse', '--abbrev-ref', 'HEAD' );
     my $entry = {
         sha       => $sha,
@@ -117,6 +117,7 @@ sub _append_entry ($ctx) {
         wall      => _load_current_wall($perf_dir),
     };
     push @{$entries}, $entry;
+
     if ( scalar @{$entries} > $MAX_HISTORY ) {
         splice @{$entries}, 0, scalar( @{$entries} ) - $MAX_HISTORY;
     }
@@ -160,8 +161,8 @@ sub _append_trend_report ($ctx) {
     my $entries     = $ctx->{entries};
     my $toolchain   = $ctx->{toolchain};
     my $current     = _load_current_cycles($perf_dir);
-    my @same_tc = grep { ( $_->{toolchain} // q{} ) eq $toolchain } @{$entries};
-    my $md      = "\n### Trend (default-branch history)\n\n";
+    my @same_tc     = grep { ( $_->{toolchain} // q{} ) eq $toolchain } @{$entries};
+    my $md          = "\n### Trend (default-branch history)\n\n";
     if ( !@{$entries} ) {
         $md .= "No default-branch history recorded yet.\n";
     } elsif ( !@same_tc ) {

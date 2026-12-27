@@ -244,7 +244,7 @@ sub _check_annotation_line ( $ctx, $idx, $line ) {
     my $blocked = $ctx->{blocked};
 
     my ( $code_before, $rest ) = $line =~ /\A (.*?) [#][#] \s* no \s+ critic \b (.*) \z/msx;
-    my ( $raw_rules, $id );
+    my ( $raw_rules,   $id );
     if ( $rest =~ /\A \s* [(] ([^)]+) [)] \s* PERF-WAIVER [(] (PW-[0-9]{3,}) [)]/msx ) {
         ( $raw_rules, $id ) = ( $1, $2 );
     } else {
