@@ -9,8 +9,8 @@ use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
 use File::Path     qw(make_path);
 use File::Spec;
-use Getopt::Long   qw(GetOptionsFromArray);
-use POSIX          qw(strftime);
+use Getopt::Long qw(GetOptionsFromArray);
+use POSIX        qw(strftime);
 use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
 
 use Local::PerfPolicy qw(
@@ -65,7 +65,7 @@ sub _parse_opts (@argv) {
 
 sub _write_fuzz_skeleton ( $opts, $id ) {
     my ( $mod, $fn ) = $opts->{function} =~ /\A (.+) :: ([^:]+) \z/msx;
-    croak "Invalid --function '$opts{function}' (expected Module::func)" unless defined $mod;
+    croak "Invalid --function '$opts->{function}' (expected Module::func)" unless defined $mod;
     make_path('xt/fuzz') if !-d 'xt/fuzz';
     my $slug = $fn;
     $slug =~ s/_/-/gmsx;
@@ -135,7 +135,7 @@ sub main (@argv) {
 
     my $records = load_json_file($RECORDS_PATH);
     my $waivers = $records->{waivers} // [];
-    my $id      = $opts->{id} // _next_id($waivers);
+    my $id      = $opts->{id}         // _next_id($waivers);
     if ( $id !~ /\A PW-[0-9]{3,} \z/msx ) {
         croak "Invalid --id '$id' (expected PW-NNN)";
     }
@@ -170,7 +170,8 @@ sub main (@argv) {
     say "       # PERF-WAIVER($id): $opts->{reason}";
     say "       <code line>  ## no critic ($rule_list) PERF-WAIVER($id)";
     say "  3. Implement the lint-clean reference inside $fuzz_path.";
-    say '  4. Run: ./scripts/verify-perl.sh --lint && ./scripts/verify-perl.sh --deep && ./scripts/verify-perl.sh --perf';
+    say
+        '  4. Run: ./scripts/verify-perl.sh --lint && ./scripts/verify-perl.sh --deep && ./scripts/verify-perl.sh --perf';
     return 0;
 }
 

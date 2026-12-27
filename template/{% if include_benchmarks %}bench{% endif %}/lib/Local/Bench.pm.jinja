@@ -276,46 +276,57 @@ sub _run_case ( $case_name, $spec, $opts, $encoder ) {
     return \%results;
 }
 
+sub _handle_measure_size ( $name, $cases, $selected, $opts ) {
+    my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);
+    my %sizes;
+    for my $case_name ( @{$selected} ) {
+        my $res = _measure_case_sizes( $case_name, $cases->{$case_name}, $opts, $encoder );
+        for my $key ( keys %{$res} ) {
+            $sizes{$key} = $res->{$key};
+        }
+    }
+    my $size_payload = { suite => $name, sizes => \%sizes };
+    if ( defined $opts->{json} ) {
+        _write_json( $encoder, $opts->{json}, $size_payload );
+    } else {
+        say $encoder->encode($size_payload);
+    }
+    return 0;
+}
+
+sub _print_listing ( $cases, $selected, $opts ) {
+    if ( $opts->{list_cases} ) {
+        for my $case_name ( @{$selected} ) {
+            say $case_name;
+        }
+        return 1;
+    }
+    if ( $opts->{list_variants} ) {
+        for my $case_name ( @{$selected} ) {
+            my $variants = $cases->{$case_name}{variants} // {};
+            for my $vname ( _selected_variants( $variants, $opts->{variants} ) ) {
+                say "$case_name/$vname";
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
 sub run_suite (%args) {
     my $name  = $args{name}  // croak 'run_suite requires name';
     my $cases = $args{cases} // croak 'run_suite requires cases';
     my $opts  = _parse_opts(@ARGV);
 
     my @selected = _selected_cases( $cases, $opts->{cases} );
-    if ( $opts->{list_cases} ) {
-        for my $case_name (@selected) {
-            say $case_name;
-        }
+    if ( _print_listing( $cases, \@selected, $opts ) ) {
         return 0;
     }
-    if ( $opts->{list_variants} ) {
-        for my $case_name (@selected) {
-            my $variants = $cases->{$case_name}{variants} // {};
-            for my $vname ( _selected_variants( $variants, $opts->{variants} ) ) {
-                say "$case_name/$vname";
-            }
-        }
-        return 0;
+    if ( $opts->{measure_size} ) {
+        return _handle_measure_size( $name, $cases, \@selected, $opts );
     }
 
     my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);
-    if ( $opts->{measure_size} ) {
-        my %sizes;
-        for my $case_name (@selected) {
-            my $res = _measure_case_sizes( $case_name, $cases->{$case_name}, $opts, $encoder );
-            for my $key ( keys %{$res} ) {
-                $sizes{$key} = $res->{$key};
-            }
-        }
-        my $size_payload = { suite => $name, sizes => \%sizes };
-        if ( defined $opts->{json} ) {
-            _write_json( $encoder, $opts->{json}, $size_payload );
-        } else {
-            say $encoder->encode($size_payload);
-        }
-        return 0;
-    }
-
     my %all_results;
     for my $case_name (@selected) {
         my $res = _run_case( $case_name, $cases->{$case_name}, $opts, $encoder );

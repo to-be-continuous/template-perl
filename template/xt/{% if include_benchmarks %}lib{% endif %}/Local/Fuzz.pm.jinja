@@ -19,27 +19,10 @@ my $INT_SHIFT_63  = 2**63;
 
 sub edge_values () {
     return (
-        undef,
-        q{},
-        q{ },
-        "\t\n",
-        '0',
-        '-1',
-        '00',
-        '1e3',
-        '0x10',
-        $INT_SHIFT_31,
-        $INT_SHIFT_63,
-        -0.0,
-        'a' x 10_000,
-        "\x{0}",
-        "caf\x{e9}",
-        "e\x{301}",
-        "\x{202e}abc",
-        "\x{1F600}",
-        [],
-        {},
-        \'x',
+        undef,        q{},     q{ },        "\t\n",        '0',           '-1',
+        '00',         '1e3',   '0x10',      $INT_SHIFT_31, $INT_SHIFT_63, -0.0,
+        'a' x 10_000, "\x{0}", "caf\x{e9}", "e\x{301}",    "\x{202e}abc", "\x{1F600}",
+        [], {},       \'x',
     );
 }
 
@@ -81,12 +64,12 @@ sub _format_input ($input) {
 }
 
 sub fuzz_differential (%args) {
-    my $name      = $args{name}      // croak 'fuzz_differential requires name';
-    my $reference = $args{reference} // croak 'fuzz_differential requires reference';
-    my $candidate = $args{candidate} // croak 'fuzz_differential requires candidate';
-    my $generator = $args{generator} // croak 'fuzz_differential requires generator';
+    my $name      = $args{name}       // croak 'fuzz_differential requires name';
+    my $reference = $args{reference}  // croak 'fuzz_differential requires reference';
+    my $candidate = $args{candidate}  // croak 'fuzz_differential requires candidate';
+    my $generator = $args{generator}  // croak 'fuzz_differential requires generator';
     my $iters     = $args{iterations} // $ENV{FUZZ_ITERATIONS} // $DEFAULT_ITERS;
-    my $seed      = $ENV{FUZZ_SEED} // ( time ^ $$ );
+    my $seed      = $ENV{FUZZ_SEED}   // ( time ^ $$ );
 
     srand($seed);
     my $encoder = JSON::PP->new->canonical(1)->allow_nonref(1);

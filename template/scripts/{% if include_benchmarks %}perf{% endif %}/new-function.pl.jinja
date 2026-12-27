@@ -8,7 +8,7 @@ use Carp           qw(croak);
 use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
 use File::Spec;
-use Getopt::Long   qw(GetOptionsFromArray);
+use Getopt::Long qw(GetOptionsFromArray);
 use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
 
 use Local::PerfPolicy qw(load_json_file write_json_file);
@@ -41,7 +41,8 @@ sub _write_text ( $path, $text ) {
 
 sub _find_or_create_bench ($mod) {
     opendir( my $dh, 'bench' );
-    my @files = sort grep { /\A [0-9]+ - .+ [.]pl \z/msx && -e "bench/$_" && !-d "bench/$_" } readdir $dh;
+    my @files =
+        sort grep { /\A [0-9]+ - .+ [.]pl \z/msx && -e "bench/$_" && !-d "bench/$_" } readdir $dh;
     closedir $dh;
 
     my $max_num = 0;

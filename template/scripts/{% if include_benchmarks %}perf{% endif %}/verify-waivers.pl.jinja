@@ -49,7 +49,7 @@ sub _verify_throughput ( $entry, $tmp ) {
     my @cmd       = ( $^X, '-Ilib', $bench_path, '--case', $case, '--json', $json_path );
     _run_checked(@cmd);
     my $data      = load_json_file($json_path);
-    my $cases     = $data->{cases} // {};
+    my $cases     = $data->{cases}                // {};
     my $base      = $cases->{"${case}/baseline"}  // croak "Missing ${case}/baseline";
     my $opt       = $cases->{"${case}/optimized"} // croak "Missing ${case}/optimized";
     my @b_samples = @{ $base->{samples_ns} // [] };
@@ -58,9 +58,10 @@ sub _verify_throughput ( $entry, $tmp ) {
     my $o_med     = median(@o_samples);
     my ( $p_val, $delta ) = mann_whitney_u( \@b_samples, \@o_samples );
     my $gain_pct = $o_med > 0 ? ( ( $b_med / $o_med ) - 1.0 ) * 100.0 : 0.0;
-    my $ok       = ( $gain_pct >= $MIN_GAIN_PCT && $p_val < $ALPHA_P_VALUE && $delta <= $MAX_CLIFFS_DELTA );
+    my $ok =
+        ( $gain_pct >= $MIN_GAIN_PCT && $p_val < $ALPHA_P_VALUE && $delta <= $MAX_CLIFFS_DELTA );
     return {
-        measured => sprintf( '%+.2f%% (p=%.4f, δ=%+.3f)', $gain_pct, $p_val, $delta ),
+        measured  => sprintf( '%+.2f%% (p=%.4f, δ=%+.3f)', $gain_pct, $p_val, $delta ),
         threshold => ">=${MIN_GAIN_PCT}% (p<$ALPHA_P_VALUE, δ<=$MAX_CLIFFS_DELTA)",
         ok        => $ok,
     };
@@ -71,10 +72,13 @@ sub _run_cg_variant ( $ctx, $iters ) {
     make_path($run_dir);
     my $out_pat = File::Spec->catfile( $run_dir, 'cg.%p.out' );
     my $status  = system(
-        'valgrind', '--tool=cachegrind', '--cache-sim=yes', '--trace-children=yes',
-        "--cachegrind-out-file=${out_pat}",
-        $^X, '-Ilib', $ctx->{bench_path},
-        '--case', $ctx->{case}, '--variant', $ctx->{variant}, '--fixed', $iters,
+        'valgrind',                         '--tool=cachegrind',
+        '--cache-sim=yes',                  '--trace-children=yes',
+        "--cachegrind-out-file=${out_pat}", $^X,
+        '-Ilib',                            $ctx->{bench_path},
+        '--case',                           $ctx->{case},
+        '--variant',                        $ctx->{variant},
+        '--fixed',                          $iters,
     );
     if ( $status != 0 ) {
         croak "valgrind failed for $ctx->{tag} (iters=$iters)";
@@ -111,12 +115,12 @@ sub _verify_cycles ( $entry, $tmp ) {
         my $parsed  = JSON::PP::decode_json($json);
         $cycles{$variant} = 0 + ( $parsed->{est_cycles} // 0 );
     }
-    my $b        = $cycles{baseline};
-    my $o        = $cycles{optimized};
-    my $gain_pct = $o > 0 ? ( ( $b / $o ) - 1.0 ) * 100.0 : 0.0;
-    my $ok       = ( $o > 0 && $gain_pct >= $MIN_GAIN_PCT );
+    my $base_cyc = $cycles{baseline};
+    my $opt_cyc  = $cycles{optimized};
+    my $gain_pct = $opt_cyc > 0 ? ( ( $base_cyc / $opt_cyc ) - 1.0 ) * 100.0 : 0.0;
+    my $ok       = ( $opt_cyc > 0 && $gain_pct >= $MIN_GAIN_PCT );
     return {
-        measured  => sprintf( '%+.2f%% (%d -> %d est_cycles)', $gain_pct, $b, $o ),
+        measured  => sprintf( '%+.2f%% (%d -> %d est_cycles)', $gain_pct, $base_cyc, $opt_cyc ),
         threshold => ">=${MIN_GAIN_PCT}%",
         ok        => $ok,
     };
@@ -125,15 +129,16 @@ sub _verify_cycles ( $entry, $tmp ) {
 sub _verify_ram ( $entry, $tmp ) {
     my ( $bench_path, $case ) = _split_bench_case( $entry->{bench_case} );
     my $json_path = File::Spec->catfile( $tmp, "$entry->{id}-ram.json" );
-    _run_checked( $^X, '-Ilib', $bench_path, '--measure-size', '--case', $case, '--json', $json_path );
+    _run_checked( $^X, '-Ilib', $bench_path, '--measure-size', '--case', $case, '--json',
+        $json_path );
     my $data  = load_json_file($json_path);
     my $sizes = $data->{sizes} // {};
-    my $b     = 0 + ( $sizes->{"${case}/baseline"}  // croak "Missing size for ${case}/baseline" );
-    my $o     = 0 + ( $sizes->{"${case}/optimized"} // croak "Missing size for ${case}/optimized" );
-    my $ratio = $o > 0 ? ( $b / $o ) : 0.0;
-    my $ok    = ( $o > 0 && $ratio >= $MIN_RAM_RATIO );
+    my $base_bytes = 0 + ( $sizes->{"${case}/baseline"}  // croak "Missing size for ${case}/baseline" );
+    my $opt_bytes  = 0 + ( $sizes->{"${case}/optimized"} // croak "Missing size for ${case}/optimized" );
+    my $ratio      = $opt_bytes > 0 ? ( $base_bytes / $opt_bytes ) : 0.0;
+    my $ok         = ( $opt_bytes > 0 && $ratio >= $MIN_RAM_RATIO );
     return {
-        measured  => sprintf( '%.2fx (%d -> %d bytes)', $ratio, $b, $o ),
+        measured  => sprintf( '%.2fx (%d -> %d bytes)', $ratio, $base_bytes, $opt_bytes ),
         threshold => ">=${MIN_RAM_RATIO}x",
         ok        => $ok,
     };
@@ -145,7 +150,8 @@ sub _append_report ( $results, $report_path ) {
     $md .= "| :--- | :--- | :--- | :--- | :--- | :--- |\n";
     for my $r ( @{$results} ) {
         my $verdict = $r->{ok} ? 'PASS' : 'FAIL';
-        $md .= "| `$r->{id}` | `$r->{function}` | `$r->{metric}` | $r->{measured} | $r->{threshold} | $verdict |\n";
+        $md .=
+            "| `$r->{id}` | `$r->{function}` | `$r->{metric}` | $r->{measured} | $r->{threshold} | $verdict |\n";
     }
     open my $fh, '>>:encoding(UTF-8)', $report_path;
     print {$fh} $md;

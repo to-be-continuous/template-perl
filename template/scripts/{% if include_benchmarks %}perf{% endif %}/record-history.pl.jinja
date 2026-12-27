@@ -10,9 +10,9 @@ use Digest::SHA    qw(sha256_hex);
 use File::Basename qw(dirname);
 use File::Path     qw(make_path);
 use File::Spec;
-use Getopt::Long   qw(GetOptionsFromArray);
-use JSON::PP       ();
-use POSIX          qw(strftime);
+use Getopt::Long qw(GetOptionsFromArray);
+use JSON::PP     ();
+use POSIX        qw(strftime);
 use lib File::Spec->catdir( dirname( abs_path(__FILE__) ), q{..}, q{..}, 'bench', 'lib' );
 
 use Local::BenchStats qw(pct_change);
@@ -99,10 +99,14 @@ sub _load_current_wall ($perf_dir) {
     return \%out;
 }
 
-sub _append_entry ( $history_path, $perf_dir, $entries, $toolchain ) {
+sub _append_entry ($ctx) {
+    my $history_path = $ctx->{history_path};
+    my $perf_dir     = $ctx->{perf_dir};
+    my $entries      = $ctx->{entries};
+    my $toolchain    = $ctx->{toolchain};
     my $sha = $ENV{GITHUB_SHA} // $ENV{CI_COMMIT_SHA} // _read_git( 'rev-parse', 'HEAD' );
-    my $ref =
-        $ENV{GITHUB_REF_NAME} // $ENV{CI_COMMIT_REF_NAME} // _read_git( 'rev-parse', '--abbrev-ref', 'HEAD' );
+    my $ref = $ENV{GITHUB_REF_NAME} // $ENV{CI_COMMIT_REF_NAME}
+        // _read_git( 'rev-parse', '--abbrev-ref', 'HEAD' );
     my $entry = {
         sha       => $sha,
         ref       => $ref,
@@ -150,8 +154,12 @@ sub _build_trend_row ( $key, $cur, $same_tc ) {
     return "| `$key` | $cur | $latest | $s_latest | $best | $s_best | ok |";
 }
 
-sub _append_trend_report ( $report_path, $perf_dir, $entries, $toolchain ) {
-    my $current = _load_current_cycles($perf_dir);
+sub _append_trend_report ($ctx) {
+    my $report_path = $ctx->{report_path};
+    my $perf_dir    = $ctx->{perf_dir};
+    my $entries     = $ctx->{entries};
+    my $toolchain   = $ctx->{toolchain};
+    my $current     = _load_current_cycles($perf_dir);
     my @same_tc = grep { ( $_->{toolchain} // q{} ) eq $toolchain } @{$entries};
     my $md      = "\n### Trend (default-branch history)\n\n";
     if ( !@{$entries} ) {
@@ -159,7 +167,8 @@ sub _append_trend_report ( $report_path, $perf_dir, $entries, $toolchain ) {
     } elsif ( !@same_tc ) {
         $md .= "Toolchain changed since last recorded history entries (`flake.lock` mismatch).\n";
     } else {
-        $md .= "| Case | Current est_cycles | Latest | Δ Latest | Best (last $TREND_WIN) | Δ Best | Note |\n";
+        $md .=
+            "| Case | Current est_cycles | Latest | Δ Latest | Best (last $TREND_WIN) | Δ Best | Note |\n";
         $md .= "| :--- | ---: | ---: | ---: | ---: | ---: | :--- |\n";
         for my $key ( sort keys %{$current} ) {
             $md .= _build_trend_row( $key, $current->{$key}, \@same_tc ) . "\n";
@@ -179,7 +188,7 @@ sub main (@argv) {
     my $history_path = 'perf/history.jsonl';
     my $append       = 0;
     my $report_path;
-    my $perf_dir     = 'perf';
+    my $perf_dir = 'perf';
 
     my $ok = GetOptionsFromArray(
         \@argv,
@@ -194,11 +203,18 @@ sub main (@argv) {
 
     my $toolchain = _toolchain_hash();
     my $entries   = _load_history($history_path);
+    my $ctx       = {
+        history_path => $history_path,
+        report_path  => $report_path,
+        perf_dir     => $perf_dir,
+        entries      => $entries,
+        toolchain    => $toolchain,
+    };
     if ( defined $report_path ) {
-        _append_trend_report( $report_path, $perf_dir, $entries, $toolchain );
+        _append_trend_report($ctx);
     }
     if ($append) {
-        _append_entry( $history_path, $perf_dir, $entries, $toolchain );
+        _append_entry($ctx);
     }
     say sprintf 'PASS [perf-history] (%d entries)', scalar @{$entries};
     return 0;

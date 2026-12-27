@@ -24,7 +24,7 @@ my $MIN_REASON_LEN = 20;
 my $MIN_EXEMPT_LEN = 10;
 my %SKIP_DIRS      = map { $_ => 1 } qw(.git .direnv local cover_db perf blib _build);
 my $EXPORT_PROBE =
-    'my $p=$ARGV[0]; my $f=$p; $f=~s{::}{/}g; require "$f.pm"; '
+      'my $p=$ARGV[0]; my $f=$p; $f=~s{::}{/}g; require "$f.pm"; '
     . 'for my $g (qw(EXPORT EXPORT_OK)) { '
     . 'my $r=Symbol::qualify_to_ref($g,$p); my $a=*{$r}{ARRAY}; '
     . 'print "$_\n" for grep { /\A[A-Za-z_][A-Za-z0-9_]*\z/ } @{$a//[]}; }';
@@ -127,17 +127,25 @@ sub _bench_variants ( $bench_name, $case_name, $cache ) {
         $cache->{$key} = undef;
         return;
     }
-    my @variants = sort map { s{\A \Q$case_name\E /}{}msx; $_ } @{$lines};
+    my @variants;
+    for my $raw ( @{$lines} ) {
+        my $item = $raw;
+        $item =~ s{\A \Q$case_name\E /}{}msx;
+        push @variants, $item;
+    }
+    @variants = sort @variants;
     $cache->{$key} = \@variants;
     return \@variants;
 }
 
 sub _check_bench_key ( $fq, $key, $cache, $errors ) {
-    if ( $key !~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
+    my ( $bfile, $bcase );
+    if ( $key =~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
+        ( $bfile, $bcase ) = ( $1, $2 );
+    } else {
         push @{$errors}, "Record $fq has invalid bench key '$key' (expected file/case)";
         return;
     }
-    my ( $bfile, $bcase ) = ( $1, $2 );
     my $cases = _bench_cases( $bfile, $cache );
     if ( !defined $cases || !$cases->{$bcase} ) {
         push @{$errors}, "Record $fq references missing bench case '$key'";
@@ -222,7 +230,7 @@ sub _check_standalone_span ( $lines, $idx, $path, $errors ) {
         }
     }
     push @{$errors},
-        "$path:"
+          "$path:"
         . ( $idx + 1 )
         . ": standalone ## no critic not closed by ## use critic within $MAX_SPAN_LINES lines";
     return;
@@ -236,12 +244,14 @@ sub _check_annotation_line ( $ctx, $idx, $line ) {
     my $blocked = $ctx->{blocked};
 
     my ( $code_before, $rest ) = $line =~ /\A (.*?) [#][#] \s* no \s+ critic \b (.*) \z/msx;
-    if ( $rest !~ /\A \s* [(] ([^)]+) [)] \s* PERF-WAIVER [(] (PW-[0-9]{3,}) [)]/msx ) {
+    my ( $raw_rules, $id );
+    if ( $rest =~ /\A \s* [(] ([^)]+) [)] \s* PERF-WAIVER [(] (PW-[0-9]{3,}) [)]/msx ) {
+        ( $raw_rules, $id ) = ( $1, $2 );
+    } else {
         push @{$errors},
             "$loc: ## no critic must list fully qualified policies and PERF-WAIVER(PW-NNN)";
         return;
     }
-    my ( $raw_rules, $id ) = ( $1, $2 );
     my @rules = grep { $_ ne q{} } split /[\s,]+/msx, $raw_rules;
     for my $rule (@rules) {
         if ( !is_valid_fq_policy($rule) ) {
@@ -302,34 +312,26 @@ sub _scan_annotations ( $waivers, $blocked, $errors ) {
     return \%found;
 }
 
-sub _check_waiver_entry ( $entry, $ctx ) {
-    my $errors  = $ctx->{errors};
-    my $id      = $entry->{id} // '(missing id)';
-    my $funcs   = $ctx->{funcs};
-    my $blocked = $ctx->{blocked};
-    my $found   = $ctx->{found};
-    my $vcache  = $ctx->{vcache};
-
-    for my $field (qw(id file function rules reason metric bench_case fuzz_test created)) {
-        if ( !exists $entry->{$field} || !defined $entry->{$field} ) {
-            push @{$errors}, "Waiver $id missing required field '$field'";
-            return;
+sub _check_waiver_rules ( $id, $rules, $blocked, $errors ) {
+    if ( ref $rules ne 'ARRAY' || !@{$rules} ) {
+        push @{$errors}, "Waiver $id must declare a non-empty rules array";
+        return;
+    }
+    for my $rule ( @{$rules} ) {
+        if ( !is_valid_fq_policy($rule) ) {
+            push @{$errors}, "Waiver $id rule '$rule' must be fully qualified";
+        }
+        if ( $blocked->{$rule} ) {
+            push @{$errors}, "Waiver $id rule '$rule' is non-waivable ($blocked->{$rule})";
         }
     }
+    return;
+}
+
+sub _check_waiver_meta ( $entry, $funcs, $errors ) {
+    my $id = $entry->{id};
     if ( $id !~ /\A PW-[0-9]{3,} \z/msx ) {
         push @{$errors}, "Waiver id '$id' must match PW-NNN";
-    }
-    if ( ref $entry->{rules} ne 'ARRAY' || !@{ $entry->{rules} } ) {
-        push @{$errors}, "Waiver $id must declare a non-empty rules array";
-    } else {
-        for my $rule ( @{ $entry->{rules} } ) {
-            if ( !is_valid_fq_policy($rule) ) {
-                push @{$errors}, "Waiver $id rule '$rule' must be fully qualified";
-            }
-            if ( $blocked->{$rule} ) {
-                push @{$errors}, "Waiver $id rule '$rule' is non-waivable ($blocked->{$rule})";
-            }
-        }
     }
     if ( length( $entry->{reason} ) < $MIN_REASON_LEN ) {
         push @{$errors}, "Waiver $id reason must be >= $MIN_REASON_LEN chars";
@@ -343,16 +345,30 @@ sub _check_waiver_entry ( $entry, $ctx ) {
     if ( !exists $funcs->{ $entry->{function} } ) {
         push @{$errors}, "Waiver $id function '$entry->{function}' missing from functions registry";
     }
-    if ( $entry->{bench_case} !~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
-        push @{$errors}, "Waiver $id bench_case '$entry->{bench_case}' must be file/case";
-    } else {
-        my $variants = _bench_variants( $1, $2, $vcache );
+    return;
+}
+
+sub _check_waiver_entry ( $entry, $ctx ) {
+    my $errors = $ctx->{errors};
+    my $id     = $entry->{id} // '(missing id)';
+    for my $field (qw(id file function rules reason metric bench_case fuzz_test created)) {
+        if ( !exists $entry->{$field} || !defined $entry->{$field} ) {
+            push @{$errors}, "Waiver $id missing required field '$field'";
+            return;
+        }
+    }
+    _check_waiver_rules( $id, $entry->{rules}, $ctx->{blocked}, $errors );
+    _check_waiver_meta( $entry, $ctx->{funcs}, $errors );
+    if ( $entry->{bench_case} =~ m{\A ([^/]+) / ([^/]+) \z}msx ) {
+        my $variants = _bench_variants( $1, $2, $ctx->{vcache} );
         if ( !defined $variants || join( q{,}, @{$variants} ) ne 'baseline,optimized' ) {
             push @{$errors},
                 "Waiver $id bench_case '$entry->{bench_case}' must have exact variants baseline,optimized";
         }
+    } else {
+        push @{$errors}, "Waiver $id bench_case '$entry->{bench_case}' must be file/case";
     }
-    _check_waiver_fuzz_and_file( $entry, $found, $errors );
+    _check_waiver_fuzz_and_file( $entry, $ctx->{found}, $errors );
     return;
 }
 
@@ -390,7 +406,7 @@ sub _check_bench_checksum_flag ( $waiver_list, $errors ) {
     my $benches = _collect_files( 'bench', qr/[.]pl \z/msx );
     for my $path ( @{$benches} ) {
         my ($stem) = $path =~ m{ bench/ ([^/]+) [.]pl \z }msx;
-        my $lines  = _slurp_lines($path);
+        my $lines = _slurp_lines($path);
         my $cur_case;
         for my $i ( 0 .. $#{$lines} ) {
             my $line = $lines->[$i];
@@ -401,7 +417,8 @@ sub _check_bench_checksum_flag ( $waiver_list, $errors ) {
                 my $key = "$stem/$cur_case";
                 if ( !$waived_with_fuzz{$key} ) {
                     push @{$errors},
-                        "$path:" . ( $i + 1 )
+                          "$path:"
+                        . ( $i + 1 )
                         . ": check => 0 on '$key' is allowed only for a waiver with an existing fuzz_test";
                 }
             }
@@ -419,8 +436,8 @@ sub main () {
     }
 
     my @errors;
-    my $records = load_json_file($RECORDS_PATH);
-    my $blocked = non_waivable_policies('.perlcriticrc');
+    my $records     = load_json_file($RECORDS_PATH);
+    my $blocked     = non_waivable_policies('.perlcriticrc');
     my $waiver_list = $records->{waivers} // [];
     my %waivers;
     for my $entry ( @{$waiver_list} ) {
