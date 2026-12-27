@@ -97,7 +97,7 @@ sub load_wall_dir ($dir) {
     if ( !-d $dir ) {
         return \%cases;
     }
-    opendir my $dh, $dir;
+    opendir( my $dh, $dir );
     my @files =
         sort grep { /\A bench- .+ [.]json \z/msx && -e "$dir/$_" && !-d "$dir/$_" } readdir $dh;
     closedir $dh;
@@ -264,6 +264,8 @@ sub build_markdown ($report) {
 }
 
 sub main (@argv) {
+    binmode STDOUT, ':encoding(UTF-8)';
+
     my $gate     = 'both';
     my $max_cyc  = {{ perf_max_regression_pct }};
     my $max_wall = {{ perf_max_walltime_regression_pct }};
