@@ -82,7 +82,7 @@ run_perlcritic_security() {
   local files=()
   mapfile -t files < <(collect_perl_files)
   if ((${#files[@]} > 0)); then
-    perlcritic --profile .perlcriticrc --theme security --severity 5 "${files[@]}"
+    perlcritic --force --profile .perlcriticrc --theme security --severity 5 "${files[@]}"
   fi
 }
 
@@ -206,6 +206,11 @@ run_lint() {
   if [[ -d xt ]]; then
     run_quiet "author-xt" run_author_xt || failed=1
   fi
+{%- if include_benchmarks %}
+  if [[ -f bench/records.json ]]; then
+    run_quiet "perf-records" ./scripts/perf/check-records.pl || failed=1
+  fi
+{%- endif %}
 
   run_hooks lint || failed=1
 
@@ -288,6 +293,11 @@ run_deep() {
 
   run_quiet "devel-cover" run_coverage || failed=1
   run_quiet "perl-min-version" run_min_version || failed=1
+{%- if include_benchmarks %}
+  if [[ -d xt/fuzz ]]; then
+    run_quiet "fuzz-differential" env "FUZZ_ITERATIONS=${FUZZ_ITERATIONS:-10000}" prove -Ilib -Ixt/lib -rq xt/fuzz || failed=1
+  fi
+{%- endif %}
 
   run_hooks deep || failed=1
 
@@ -307,6 +317,12 @@ run_perf() {
     PERF_MAX_CYCLES_PCT="${PERF_MAX_CYCLES_PCT:-{{ perf_max_regression_pct }}}" \
     PERF_MAX_WALL_PCT="${PERF_MAX_WALL_PCT:-{{ perf_max_walltime_regression_pct }}}" \
     ./scripts/perf/ab-compare.sh || failed=1
+  run_quiet "perf-waivers" ./scripts/perf/verify-waivers.pl || failed=1
+{% raw %}  local hist_args=(--history perf/history.jsonl --report perf/REPORT.md)
+  if [[ ${PERF_RECORD_HISTORY:-0} == "1" ]]; then
+    hist_args+=(--append)
+  fi
+  run_quiet "perf-history" ./scripts/perf/record-history.pl "${hist_args[@]}" || failed=1{% endraw %}
 {%- else %}
   echo "PASS [perl-perf] (benchmarks disabled)"
 {%- endif %}
