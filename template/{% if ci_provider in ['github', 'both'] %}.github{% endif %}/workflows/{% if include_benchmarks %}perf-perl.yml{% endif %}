@@ -1,0 +1,43 @@
+name: Perl Performance Measurement
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  perf:
+    name: Benchmarks, Cachegrind Estimated Cycles, Startup, and Perf Invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Nix environment
+        uses: ./.github/actions/setup-nix-perl
+
+      - name: Run Perl performance gate
+        env:
+          PERF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: nix develop --command ./scripts/verify-perl.sh --perf
+
+      - name: Publish Markdown summary
+        if: always()
+        run: |
+          if [ -f perf/REPORT.md ]; then
+            cat perf/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload performance artifacts
+        if: always() && hashFiles('perf/summary.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: perl-perf-metrics
+          path: perf/
+          retention-days: 30

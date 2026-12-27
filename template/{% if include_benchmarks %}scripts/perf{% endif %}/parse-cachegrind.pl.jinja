@@ -1,0 +1,122 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use autodie;
+use Carp         qw(croak);
+use Getopt::Long qw(GetOptionsFromArray);
+use JSON::PP     ();
+
+my @REQUIRED_EVENTS = qw(Ir I1mr ILmr Dr D1mr DLmr Dw D1mw DLmw);
+
+sub parse_cachegrind ($path) {
+    open my $fh, '<:encoding(UTF-8)', $path;
+    my @events;
+    my @summary;
+    while ( my $line = <$fh> ) {
+        if ( $line =~ /\A events: \s* (.+?) \s* \z/msx ) {
+            @events = split /\s+/msx, $1;
+        } elsif ( $line =~ /\A summary: \s* (.+?) \s* \z/msx ) {
+            @summary = split /\s+/msx, $1;
+        }
+    }
+    close $fh;
+
+    if ( !@events || !@summary ) {
+        croak "Missing events or summary line in $path";
+    }
+    if ( scalar @events != scalar @summary ) {
+        croak "Event/summary column count mismatch in $path";
+    }
+
+    my %counts;
+    for my $idx ( 0 .. $#events ) {
+        $counts{ $events[$idx] } = 0 + $summary[$idx];
+    }
+    for my $ev (@REQUIRED_EVENTS) {
+        if ( !exists $counts{$ev} ) {
+            croak "Missing cachegrind event '$ev' in $path";
+        }
+    }
+    return \%counts;
+}
+
+sub compute_metrics ( $base, $head ) {
+    my %delta;
+    for my $ev (@REQUIRED_EVENTS) {
+        my $d = $head->{$ev} - $base->{$ev};
+        $delta{$ev} = $d > 0 ? $d : 0;
+    }
+
+    my $l1_misses = $delta{I1mr} + $delta{D1mr} + $delta{D1mw};
+    my $ll_misses = $delta{ILmr} + $delta{DLmr} + $delta{DLmw};
+    my $total_ref = $delta{Ir} + $delta{Dr} + $delta{Dw};
+
+    my $l1_hits  = $total_ref - $l1_misses;
+    my $ll_hits  = $l1_misses - $ll_misses;
+    my $ram_hits = $ll_misses;
+
+    $l1_hits = 0 if $l1_hits < 0;
+    $ll_hits = 0 if $ll_hits < 0;
+
+    my $est_cycles = $l1_hits + ( 5 * $ll_hits ) + ( 35 * $ram_hits );
+    return {
+        %delta,
+        l1_hits    => $l1_hits,
+        ll_hits    => $ll_hits,
+        ram_hits   => $ram_hits,
+        est_cycles => $est_cycles,
+    };
+}
+
+sub pick_largest (@paths) {
+    my $best_path;
+    my $best_ir = -1;
+    for my $path (@paths) {
+        if ( !-f $path ) {
+            next;
+        }
+        my $counts = parse_cachegrind($path);
+        if ( $counts->{Ir} > $best_ir ) {
+            $best_ir   = $counts->{Ir};
+            $best_path = $path;
+        }
+    }
+    if ( !defined $best_path ) {
+        croak 'No valid cachegrind output files found';
+    }
+    return $best_path;
+}
+
+sub main (@argv) {
+    my $mode = 'diff';
+    my $key;
+    my $ok = GetOptionsFromArray(
+        \@argv,
+        'pick-largest' => sub { $mode = 'pick'; },
+        'diff'         => sub { $mode = 'diff'; },
+        'key=s'        => \$key,
+    );
+    if ( !$ok ) {
+        croak "Usage: $0 --pick-largest FILE... | --diff [--key NAME] BASE_CG HEAD_CG";
+    }
+
+    if ( $mode eq 'pick' ) {
+        say pick_largest(@argv);
+        return 0;
+    }
+
+    if ( scalar @argv != 2 ) {
+        croak "Usage: $0 --diff [--key NAME] BASE_CG HEAD_CG";
+    }
+
+    my $base    = parse_cachegrind( $argv[0] );
+    my $head    = parse_cachegrind( $argv[1] );
+    my $metrics = compute_metrics( $base, $head );
+    my $encoder = JSON::PP->new->canonical(1);
+    my $payload = defined $key ? { $key => $metrics } : $metrics;
+    say $encoder->encode($payload);
+    return 0;
+}
+
+exit main(@ARGV) unless caller;

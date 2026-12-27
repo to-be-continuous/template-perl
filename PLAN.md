@@ -40,6 +40,11 @@
 - `min_perl_version`: `"v5.40"` | `"v5.42"` (default `"v5.40"`)
 - `min_coverage_stmt`: `int` (default `85`)
 - `min_coverage_branch`: `int` (default `70`)
+- `include_benchmarks`: `bool` (default `true`)
+- `perf_gate`: `both` | `cycles` | `walltime` | `report` (default `both`)
+- `perf_max_regression_pct`: `int` (default `3`)
+- `perf_max_walltime_regression_pct`: `int` (default `10`)
+- `perf_max_startup_modules`: `int` (default `50`)
 - `include_starter_code`: `bool` (default `true`)
 - `ci_provider`: `both` | `github` | `gitlab` | `none` (default `both`)
 - `binary_cache`: `cachix` | `attic` | `harmonia` | `niks3` | `none` (default `cachix`)
@@ -75,7 +80,13 @@ template-perl/
     ├── flake.nix.jinja
     ├── nix/parts/
     │   ├── 00-harness.nix
-    │   └── 10-perl.nix.jinja
+    │   ├── 10-perl.nix.jinja
+    │   └── 15-perl-perf.nix                      (if include_benchmarks)
+    ├── bench/                                    (if include_benchmarks)
+    │   ├── lib/Local/Bench.pm.jinja
+    │   └── 01-core.pl.jinja                      (if include_starter_code)
+    ├── docs/
+    │   └── PERFORMANCE_WORKFLOW.md.jinja         (if include_benchmarks)
     ├── lib/{{ module_path }}.pm.jinja            (if include_starter_code)
     ├── script/{{ project_name }}.pl.jinja        (if include_starter_code && script)
     ├── t/
@@ -85,7 +96,11 @@ template-perl/
     ├── xt/
     │   ├── author-pod.t                          (if distribution)
     │   ├── author-pod-coverage.t                 (if distribution)
-    │   └── author-vars.t                         (Test::Vars)
+    │   ├── author-vars.t                         (Test::Vars)
+    │   └── perf/                                 (if include_benchmarks)
+    │       ├── 01-leaks.t.jinja                  (if include_starter_code)
+    │       ├── 02-regex-invariants.t.jinja
+    │       └── 03-footprint.t.jinja              (if include_starter_code)
     ├── policy/
     │   ├── perl.rego.jinja
     │   └── semgrep-perl.yml
@@ -93,11 +108,19 @@ template-perl/
     │   ├── check-coverage.pl.jinja
     │   ├── check-nixf.sh
     │   ├── verify-perl.sh.jinja
-    │   └── verify.d/{lint,unit,security,deep}/.gitkeep
+    │   ├── perf/                                 (if include_benchmarks)
+    │   │   ├── ab-compare.sh
+    │   │   ├── compare-bench.pl.jinja
+    │   │   ├── count-cycles.sh
+    │   │   ├── parse-cachegrind.pl.jinja
+    │   │   ├── profile.sh
+    │   │   ├── run-bench.sh
+    │   │   └── startup.sh.jinja
+    │   └── verify.d/{lint,unit,security,deep,perf}/.gitkeep
     ├── .github/                                  (if ci_provider in [github, both])
     │   ├── zizmor.yml
     │   ├── actions/setup-nix-perl/action.yml.jinja
-    │   └── workflows/{ci,lint,unit,security,deep}-perl.yml.jinja
+    │   └── workflows/{ci,lint,unit,security,deep,perf}-perl.yml
     └── .gitlab-ci.yml + .gitlab/ci/perl-*.yml    (if ci_provider in [gitlab, both])
 ```
 
@@ -123,7 +146,12 @@ All gates use the **silent-on-success** rule and set `NIX_ABORT_ON_WARN=true`.
    - Measures coverage with `Devel::Cover` (`HARNESS_PERL_SWITCHES=-MDevel::Cover=-silent,1,+ignore,^t/,+ignore,^xt/ prove -lr t`) and `cover -report json`. Then `scripts/check-coverage.pl` checks strict thresholds (statement ≥ `min_coverage_stmt`%, branch ≥ `min_coverage_branch`%).
    - Runs `Perl::MinimumVersion` on `lib/` and `script/`.
    - Hooks in `scripts/verify.d/deep/*.sh`.
-5. **`--all`**: Runs `--lint`, `--unit`, `--security`, and `--deep`.
+5. **`--perf`**:
+   - Runs `xt/perf/` invariants (`Test::LeakTrace`, `re=debug` bytecode + ReDoS, `%INC` and `Devel::Size` budgets).
+   - Runs `hyperfine` startup measurement (report-only).
+   - Runs same-job A/B benchmark comparison (`ab-compare.sh`): Valgrind Cachegrind estimated cycles (`--cache-sim=yes --trace-children=yes`) and `Local::Bench` wall time with Mann-Whitney U + Cliff's delta. Writes `perf/REPORT.md` and `perf/summary.json`.
+   - Hooks in `scripts/verify.d/perf/*.sh`.
+6. **`--all`**: Runs `--lint`, `--unit`, `--security`, and `--deep` (`--perf` runs separately).
 
 ## 5. Checked Nix Packages (`nixos-unstable`)
 

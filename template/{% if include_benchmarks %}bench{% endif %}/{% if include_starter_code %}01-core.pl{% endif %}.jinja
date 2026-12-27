@@ -1,0 +1,69 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+
+use Carp    qw(croak);
+use FindBin qw($RealBin);
+use lib "$RealBin/lib", "$RealBin/../lib";
+
+use Local::Bench    qw(run_suite);
+use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+sub bare_normalize_port ($raw_port) {
+    if ( !defined $raw_port || ref $raw_port ne q{} ) {
+        croak 'port must be a string or integer';
+    }
+    if ( $raw_port !~ /\A[0-9]+\z/msx || $raw_port < 1 || $raw_port > 65_535 ) {
+        croak 'port must be an integer between 1 and 65535';
+    }
+    return 0 + $raw_port;
+}
+
+sub bare_clamp_score ( $value, $min = 0, $max = 100 ) {
+    if ( $min > $max ) {
+        croak 'minimum bound must not exceed maximum bound';
+    }
+    if ( $value < $min ) {
+        return $min;
+    }
+    if ( $value > $max ) {
+        return $max;
+    }
+    return $value;
+}
+
+sub bare_format_greeting ($name) {
+    my $clean = trim($name);
+    if ( $clean eq q{} ) {
+        croak 'name must not be empty';
+    }
+    return "Hello, $clean!";
+}
+
+exit run_suite(
+    name  => 'core',
+    cases => {
+        normalize_port => {
+            check    => 1,
+            variants => {
+                typed => sub { return normalize_port('8080'); },
+                bare  => sub { return bare_normalize_port('8080'); },
+            },
+        },
+        clamp_score => {
+            check    => 1,
+            variants => {
+                typed => sub { return clamp_score( 120, 0, 100 ); },
+                bare  => sub { return bare_clamp_score( 120, 0, 100 ); },
+            },
+        },
+        format_greeting => {
+            check    => 1,
+            variants => {
+                typed => sub { return format_greeting('  Ada  '); },
+                bare  => sub { return bare_format_greeting('  Ada  '); },
+            },
+        },
+    },
+);

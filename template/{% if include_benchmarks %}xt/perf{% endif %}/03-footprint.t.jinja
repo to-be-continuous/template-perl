@@ -1,0 +1,42 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use Carp        qw(croak);
+use Devel::Size qw(total_size);
+use Test2::V0;
+
+use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+my $MAX_INC_MODULES = {{ perf_max_startup_modules }};
+my $MAX_SAMPLE_BYTES = 1024;
+
+subtest 'startup %INC module count stays within budget' => sub {
+    my @cmd = ( $^X, '-Ilib', '-M{{ module_name }}', '-e', 'print scalar keys %INC' );
+    open my $fh, '-|:encoding(UTF-8)', @cmd
+        or croak "Failed to measure %INC count: $!";
+    my $out = do { local $/ = undef; <$fh> };
+    close $fh or croak 'Startup %INC probe exited non-zero';
+
+    like( $out, qr/\A [0-9]+ \z/msx, 'probe returned numeric module count' );
+    my $count = 0 + $out;
+    ok(
+        $count <= $MAX_INC_MODULES,
+        "loaded $count modules (budget <= $MAX_INC_MODULES)"
+    );
+};
+
+subtest 'sample return values stay within Devel::Size budget' => sub {
+    my $sample = {
+        port     => normalize_port('8080'),
+        score    => clamp_score( 120, 0, 100 ),
+        greeting => format_greeting('Ada'),
+    };
+    my $bytes = total_size($sample);
+    ok(
+        $bytes <= $MAX_SAMPLE_BYTES,
+        "sample payload is $bytes bytes (budget <= $MAX_SAMPLE_BYTES bytes)"
+    );
+};
+
+done_testing;

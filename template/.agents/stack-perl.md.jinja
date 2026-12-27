@@ -6,8 +6,17 @@
 - Unit and seeded property tests (`yath` + `Test2::V0`): `./scripts/verify-perl.sh --unit`
 - Security SAST, CPAN audit, OPA policy, SBOM, and Trivy scan: `./scripts/verify-perl.sh --security`
 - Deep `Devel::Cover` threshold and `Perl::MinimumVersion` check: `./scripts/verify-perl.sh --deep`
-- Full gate: `./scripts/verify-perl.sh --all`
+- Performance benchmarks, Cachegrind estimated cycles, startup, and `xt/perf/` invariants: `./scripts/verify-perl.sh --perf`
+- Full gate (excludes `--perf`): `./scripts/verify-perl.sh --all`
 - Format Nix, Shell, TOML, and Perl files: `nix fmt`
+
+## Performance
+
+- Measure before you optimize. Do not guess bottlenecks.
+- Find matching guides via `perl/<category>/README.md` in `to-be-continuous/improvements-guideline`.
+- Add a benchmark case in `bench/` with `check => 1` (equivalence checksum) for every optimization, and add deterministic invariants (regex bytecode, leaks, `%INC`, or `Devel::Size`) in `xt/perf/` when relevant.
+- Run the guide's verification command after each optimization.
+- Never raise `perf_max_regression_pct`, `perf_max_walltime_regression_pct`, or `perf_max_startup_modules` to silence a regression.
 
 ## Strict Modern Perl Rules (Zero Tolerance)
 

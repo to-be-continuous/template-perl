@@ -1,0 +1,63 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use Carp        qw(croak);
+use IPC::Open3  qw(open3);
+use Symbol      qw(gensym);
+use Test2::V0;
+use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
+
+# Add your production regex patterns here to verify backtracking invariants.
+# re=debug writes bytecode diagnostics to STDERR; capture both streams with IPC::Open3.
+my @PATTERNS = (
+    {
+        name        => 'possessive-plus',
+        source      => 'qr{\Aa++[bc]\z}xms',
+        compiled    => qr{\Aa++[bc]\z}xms,
+        must_have   => [qr/SUSPEND/msx],
+        must_lack   => [qr/WHILEM/msx],
+        adversarial => 'a' x 64 . q{!},
+        max_seconds => 0.05,
+    },
+);
+
+sub capture_re_debug ($source) {
+    my $err = gensym;
+    my $pid = open3( my $in, my $out, $err, $^X, '-Mre=debug', '-e', $source );
+    close $in or croak "Failed to close child stdin: $!";
+    my $stdout = do { local $/ = undef; <$out> } // q{};
+    my $stderr = do { local $/ = undef; <$err> } // q{};
+    close $out or croak "Failed to close child stdout: $!";
+    close $err or croak "Failed to close child stderr: $!";
+    waitpid $pid, 0;
+    if ( $? != 0 ) {
+        croak "re=debug probe exited with status $? for: $source";
+    }
+    return $stdout . $stderr;
+}
+
+for my $entry (@PATTERNS) {
+    my $name = $entry->{name};
+    subtest "regex invariant: $name" => sub {
+        my $debug = capture_re_debug( $entry->{source} );
+
+        for my $re ( @{ $entry->{must_have} } ) {
+            like( $debug, $re, "$name bytecode matches $re" );
+        }
+        for my $re ( @{ $entry->{must_lack} } ) {
+            unlike( $debug, $re, "$name bytecode does not match $re" );
+        }
+
+        my $t0      = clock_gettime(CLOCK_MONOTONIC);
+        my $matched = $entry->{adversarial} =~ $entry->{compiled};
+        my $elapsed = clock_gettime(CLOCK_MONOTONIC) - $t0;
+        ok( !$matched, "$name rejects adversarial input" );
+        ok(
+            $elapsed < $entry->{max_seconds},
+            sprintf '%s finished in %.6fs (< %.3fs)', $name, $elapsed, $entry->{max_seconds}
+        );
+    };
+}
+
+done_testing;

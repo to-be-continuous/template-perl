@@ -1,0 +1,19 @@
+#!/usr/bin/env perl
+
+use {{ min_perl_version }};
+use utf8;
+use Test2::V0;
+use Test::LeakTrace qw(no_leaks_ok);
+
+use {{ module_name }} qw(clamp_score format_greeting normalize_port);
+
+# Warm up lazy compilation paths once before checking for leaks.
+normalize_port('8080');
+clamp_score( 42, 0, 100 );
+format_greeting('Ada');
+
+no_leaks_ok( sub { normalize_port('8080'); },    'normalize_port does not leak' );
+no_leaks_ok( sub { clamp_score( 42, 0, 100 ); }, 'clamp_score does not leak' );
+no_leaks_ok( sub { format_greeting('  Ada  '); }, 'format_greeting does not leak' );
+
+done_testing;

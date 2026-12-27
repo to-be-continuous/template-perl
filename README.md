@@ -14,7 +14,7 @@ Strict, reproducible, and inheritable Copier template for modern **Perl (v5.40 /
 
 - **Auto-discovered `flake-parts` modules (`nix/parts/*.nix`)**: `00-harness.nix` defines composable `perSystem.harness.*` options; `10-perl.nix` exposes `perSystem.harness.perl.extraPackages` (`listOf (ps: [ ... ])`) so multiple child layers inject CPAN modules into the single unified `perl.withPackages` interpreter with zero `PATH` conflicts.
 - **Idempotent ignore fragments (`.gitignore.d/*.ignore`)**: synced into `.git/info/exclude` inside the `00-harness.nix` shell hook so layers never collide on `.gitignore`.
-- **Additive verification hooks (`scripts/verify.d/{lint,unit,security,deep}/*.sh`)** and **additive policies (`policy/*.rego`, `policy/semgrep-*.yml`)**.
+- **Additive verification hooks (`scripts/verify.d/{lint,unit,security,deep,perf}/*.sh`)** and **additive policies (`policy/*.rego`, `policy/semgrep-*.yml`)**.
 - **Extensible Perl configurations**: `.perlcriticrc` documents `equivalent_modules` and `extra_importers` for child frameworks (`Mojo::Base`, `Dancer2`); `cpanfile` declares the portable CPAN contract.
 - **`include_starter_code: false`**: lets child framework templates skip starter `lib/`, `script/`, and `t/` files cleanly.
 
@@ -26,7 +26,8 @@ All gates enforce silent-on-success (`PASS`/`FAIL`) output and `NIX_ABORT_ON_WAR
 2. **`--unit`**: `yath test -Ilib -q` (`Test2::V0` + `Type::Tiny` + seeded property tests), plus `scripts/verify.d/unit/*.sh`.
 3. **`--security`**: `perlcritic --theme security --severity 5`, `semgrep` over all `policy/semgrep-*.yml`, `cpan-audit deps .`, CycloneDX SBOM (`cdxgen` / `trivy`), `conftest` over all `policy/*.rego`, `trivy fs` (SARIF), plus `scripts/verify.d/security/*.sh`.
 4. **`--deep`** (alias `--coverage`): `Devel::Cover` statement (`>= min_coverage_stmt%`) and branch (`>= min_coverage_branch%`) threshold check via `scripts/check-coverage.pl`, `Perl::MinimumVersion` syntax audit (`perlver`), plus `scripts/verify.d/deep/*.sh`.
-5. **`--all`**: runs `--lint`, `--unit`, `--security`, and `--deep` in order.
+5. **`--perf`**: `xt/perf/` invariants (`Test::LeakTrace`, `re=debug` bytecode + ReDoS, `%INC` and `Devel::Size` budgets), `hyperfine` startup report, same-job A/B benchmark comparison (Cachegrind estimated cycles + Mann-Whitney U / Cliff's delta wall time), plus `scripts/verify.d/perf/*.sh`. Set `PERF_BASE_SHA` to enable regression gating; otherwise it runs in report mode. Local profiling uses `./scripts/perf/profile.sh` (`Devel::NYTProf`).
+6. **`--all`**: runs `--lint`, `--unit`, `--security`, and `--deep` in order (`--perf` runs separately).
 
 ## Usage with `template-base`
 

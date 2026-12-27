@@ -1,0 +1,91 @@
+# Performance Workflow — {{ project_name }} (Perl {{ min_perl_version }}, {{ project_type }})
+
+This guide defines the standard performance measurement, profiling, and regression workflow for `{{ project_name }}`.
+
+## Core Principles
+
+1. Measure before you optimize. Do not guess bottlenecks.
+2. Look up matching Perl optimization guides in [`to-be-continuous/improvements-guideline/perl`](https://github.com/to-be-continuous/improvements-guideline/tree/main/perl) before changing hot paths.
+3. Keep `PERL_HASH_SEED=0`, `PERL_PERTURB_KEYS=0`, and `LC_ALL=C` for reproducible benchmarks.
+4. Require variant equivalence checksums in `Local::Bench` so optimizations preserve exact output.
+5. Do not commit generated artifacts under `perf/`.
+6. Never raise regression thresholds just to silence a failing check. Investigate the root cause first.
+
+## Performance Quality Gate (`--perf`)
+
+Run the performance gate with:
+
+```bash
+nix develop --command ./scripts/verify-perl.sh --perf
+```
+
+To compare `HEAD` against a base commit locally:
+
+```bash
+PERF_BASE_SHA=origin/{{ default_branch }} nix develop --command ./scripts/verify-perl.sh --perf
+```
+
+When `PERF_BASE_SHA` is unset (or equals `HEAD`), `--perf` runs head benchmarks in report-only mode and writes `perf/REPORT.md` and `perf/summary.json`.
+
+### Gate Metrics and Thresholds
+
+Default mode: `{{ perf_gate }}`.
+
+| Metric | Source | Failure Rule |
+| :--- | :--- | :--- |
+| Estimated cycles (`est_cycles`) | Valgrind Cachegrind (`--cache-sim=yes`, `L1 + 5*LL + 35*RAM`) | Fails when head rises more than `+{{ perf_max_regression_pct }}%` over base (raw `Ir` is also reported). |
+| Wall time (`ns/op`) | `Local::Bench` (`CLOCK_MONOTONIC`, auto-calibrated trials) | Fails when **all three** hold: Mann-Whitney U `p < 0.01`, `|Cliff's δ| >= 0.33` (`δ > 0`), and head median is more than `+{{ perf_max_walltime_regression_pct }}%` slower. |
+
+Override locally with `PERF_GATE` (`both`, `cycles`, `walltime`, `report`), `PERF_MAX_CYCLES_PCT`, or `PERF_MAX_WALL_PCT`.
+
+`--perf` is not part of `--all` because it requires a quiet host and a distinct base commit for regression gating.
+
+## Benchmark Harness (`bench/`)
+
+`bench/lib/Local/Bench.pm` uses only Perl core modules. Define cases with named variants:
+
+```perl
+use {{ min_perl_version }};
+use FindBin qw($RealBin);
+use lib "$RealBin/lib", "$RealBin/../lib";
+use Local::Bench qw(run_suite);
+
+exit run_suite(
+    name  => 'feature',
+    cases => {
+        parse_line => {
+            check    => 1,
+            variants => {
+                baseline  => sub { ... },
+                optimized => sub { ... },
+            },
+        },
+    },
+);
+```
+
+Supported CLI flags: `--json FILE`, `--trials N`, `--min-time S`, `--fixed N`, `--case NAME` (repeatable), and `--list-cases`.
+
+## Deterministic Invariants (`xt/perf/`)
+
+`xt/perf/` runs only during `--perf` (not during `--lint`):
+
+- `xt/perf/01-leaks.t` — `Test::LeakTrace` `no_leaks_ok` checks on exported functions.
+- `xt/perf/02-regex-invariants.t` — `perl -Mre=debug` bytecode assertions (`SUSPEND` / `WHILEM`) and adversarial ReDoS timing checks.
+- `xt/perf/03-footprint.t` — `%INC` module count budget (`<= {{ perf_max_startup_modules }}`) and `Devel::Size::total_size` payload budget.
+
+## Helper Scripts (`scripts/perf/`)
+
+| Script | Purpose |
+| :--- | :--- |
+| `scripts/perf/run-bench.sh` | Runs `bench/*.pl` pinned to CPU `${PERF_CPU:-0}` and writes `perf/bench-*.json`. |
+| `scripts/perf/count-cycles.sh` | Runs Cachegrind (`--cache-sim=yes --trace-children=yes`) per case, subtracts `--fixed 0` startup baseline, and writes `perf/cycles.json`. |
+| `scripts/perf/parse-cachegrind.pl` | Parses `events:` / `summary:` lines and computes `est_cycles`. |
+| `scripts/perf/startup.sh` | Measures module{% if project_type == 'script' %} and CLI script{% endif %} startup with `hyperfine` (report-only). |
+| `scripts/perf/compare-bench.pl` | Compares base vs head with estimated cycles, Mann-Whitney U, and Cliff's delta. Writes `perf/REPORT.md` and `perf/summary.json`. |
+| `scripts/perf/ab-compare.sh` | Runs same-job A/B comparison using a detached `git worktree`, alternating base and head per file. |
+| `scripts/perf/profile.sh` | Local-only `Devel::NYTProf` profiler. Writes HTML flame graphs to `perf/nytprof/index.html`. |
+
+## Extending `--perf` in Child Templates
+
+Add executable Bash scripts under `scripts/verify.d/perf/*.sh`. Write reports under `perf/` and return non-zero on failure.

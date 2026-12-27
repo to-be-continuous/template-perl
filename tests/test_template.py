@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -102,6 +103,7 @@ def assert_distribution_both_layout(root: Path) -> None:
         ".github/workflows/ci-perl.yml",
         ".github/workflows/deep-perl.yml",
         ".github/workflows/lint-perl.yml",
+        ".github/workflows/perf-perl.yml",
         ".github/workflows/security-perl.yml",
         ".github/workflows/unit-perl.yml",
         ".github/zizmor.yml",
@@ -110,6 +112,7 @@ def assert_distribution_both_layout(root: Path) -> None:
         ".gitlab/ci/perl-base.yml",
         ".gitlab/ci/perl-deep.yml",
         ".gitlab/ci/perl-lint.yml",
+        ".gitlab/ci/perl-perf.yml",
         ".gitlab/ci/perl-security.yml",
         ".gitlab/ci/perl-unit.yml",
         ".perlcriticrc",
@@ -119,18 +122,30 @@ def assert_distribution_both_layout(root: Path) -> None:
         "LICENSE",
         "META.json",
         "README.md",
+        "bench/01-core.pl",
+        "bench/lib/Local/Bench.pm",
         "cpanfile",
+        "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
         "lib/Demo/Core.pm",
         "nix/parts/00-harness.nix",
         "nix/parts/10-perl.nix",
+        "nix/parts/15-perl-perf.nix",
         "policy/perl.rego",
         "policy/semgrep-perl.yml",
         "scripts/check-coverage.pl",
         "scripts/check-nixf.sh",
+        "scripts/perf/ab-compare.sh",
+        "scripts/perf/compare-bench.pl",
+        "scripts/perf/count-cycles.sh",
+        "scripts/perf/parse-cachegrind.pl",
+        "scripts/perf/profile.sh",
+        "scripts/perf/run-bench.sh",
+        "scripts/perf/startup.sh",
         "scripts/verify-perl.sh",
         "scripts/verify.d/deep/.gitkeep",
         "scripts/verify.d/lint/.gitkeep",
+        "scripts/verify.d/perf/.gitkeep",
         "scripts/verify.d/security/.gitkeep",
         "scripts/verify.d/unit/.gitkeep",
         "statix.toml",
@@ -140,6 +155,9 @@ def assert_distribution_both_layout(root: Path) -> None:
         "xt/author-pod.t",
         "xt/author-pod-coverage.t",
         "xt/author-vars.t",
+        "xt/perf/01-leaks.t",
+        "xt/perf/02-regex-invariants.t",
+        "xt/perf/03-footprint.t",
     ]
     for rel in required:
         assert (root / rel).is_file(), f"Missing distribution file: {rel}"
@@ -148,6 +166,13 @@ def assert_distribution_both_layout(root: Path) -> None:
         "scripts/verify-perl.sh",
         "scripts/check-nixf.sh",
         "scripts/check-coverage.pl",
+        "scripts/perf/ab-compare.sh",
+        "scripts/perf/compare-bench.pl",
+        "scripts/perf/count-cycles.sh",
+        "scripts/perf/parse-cachegrind.pl",
+        "scripts/perf/profile.sh",
+        "scripts/perf/run-bench.sh",
+        "scripts/perf/startup.sh",
     ):
         assert os.access(root / exe, os.X_OK), f"{exe} is not executable"
     assert_no_template_base_collisions(root)
@@ -162,20 +187,35 @@ def assert_script_none_layout(root: Path) -> None:
         ".perlcriticrc",
         ".perltidyrc",
         "cpanfile",
+        "bench/01-core.pl",
+        "bench/lib/Local/Bench.pm",
+        "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
         "lib/Demo/Tool.pm",
         "nix/parts/00-harness.nix",
         "nix/parts/10-perl.nix",
+        "nix/parts/15-perl-perf.nix",
         "policy/perl.rego",
         "policy/semgrep-perl.yml",
         "script/demo-tool.pl",
         "scripts/check-coverage.pl",
         "scripts/check-nixf.sh",
+        "scripts/perf/ab-compare.sh",
+        "scripts/perf/compare-bench.pl",
+        "scripts/perf/count-cycles.sh",
+        "scripts/perf/parse-cachegrind.pl",
+        "scripts/perf/profile.sh",
+        "scripts/perf/run-bench.sh",
+        "scripts/perf/startup.sh",
         "scripts/verify-perl.sh",
+        "scripts/verify.d/perf/.gitkeep",
         "t/00-compile.t",
         "t/01-basic.t",
         "t/02-property.t",
         "xt/author-vars.t",
+        "xt/perf/01-leaks.t",
+        "xt/perf/02-regex-invariants.t",
+        "xt/perf/03-footprint.t",
     ]
     for rel in required:
         assert (root / rel).is_file(), f"Missing script file: {rel}"
@@ -207,25 +247,40 @@ def assert_distribution_no_starter_gitlab_layout(root: Path) -> None:
         ".gitlab/ci/perl-base.yml",
         ".gitlab/ci/perl-deep.yml",
         ".gitlab/ci/perl-lint.yml",
+        ".gitlab/ci/perl-perf.yml",
         ".gitlab/ci/perl-security.yml",
         ".gitlab/ci/perl-unit.yml",
         ".perlcriticrc",
         ".perltidyrc",
         "Build.PL",
         "META.json",
+        "bench/lib/Local/Bench.pm",
         "cpanfile",
+        "docs/PERFORMANCE_WORKFLOW.md",
         "flake.nix",
         "nix/parts/00-harness.nix",
         "nix/parts/10-perl.nix",
+        "nix/parts/15-perl-perf.nix",
         "policy/perl.rego",
         "policy/semgrep-perl.yml",
+        "scripts/perf/ab-compare.sh",
         "scripts/verify-perl.sh",
         "xt/author-pod.t",
         "xt/author-pod-coverage.t",
         "xt/author-vars.t",
+        "xt/perf/02-regex-invariants.t",
     ]
     for rel in required:
         assert (root / rel).is_file(), f"Missing no-starter file: {rel}"
+    assert not (root / "bench/01-core.pl").exists(), (
+        "bench/01-core.pl must not exist when include_starter_code=false"
+    )
+    assert not (root / "xt/perf/01-leaks.t").exists(), (
+        "xt/perf/01-leaks.t must not exist when include_starter_code=false"
+    )
+    assert not (root / "xt/perf/03-footprint.t").exists(), (
+        "xt/perf/03-footprint.t must not exist when include_starter_code=false"
+    )
     assert not (root / "lib").exists(), "lib/ must not exist when include_starter_code=false"
     assert not (root / "script").exists(), (
         "script/ must not exist when include_starter_code=false"
@@ -235,6 +290,77 @@ def assert_distribution_no_starter_gitlab_layout(root: Path) -> None:
         ".github/ must not exist when ci_provider=gitlab"
     )
     assert_no_template_base_collisions(root)
+
+
+def assert_no_benchmarks_layout(root: Path) -> None:
+    """Verify Variant 4: distribution + include_benchmarks=false."""
+    for absent in (
+        "bench",
+        "xt/perf",
+        "scripts/perf",
+        "docs/PERFORMANCE_WORKFLOW.md",
+        "nix/parts/15-perl-perf.nix",
+        ".github/workflows/perf-perl.yml",
+        ".gitlab/ci/perl-perf.yml",
+    ):
+        assert not (root / absent).exists(), (
+            f"{absent} must not exist when include_benchmarks=false"
+        )
+    assert (root / "scripts/verify.d/perf/.gitkeep").is_file(), (
+        "scripts/verify.d/perf/.gitkeep should remain as an extension point"
+    )
+    assert_no_template_base_collisions(root)
+
+
+def run_compare_bench_fixtures(nix_project_dir: Path, tmp_path: Path) -> None:
+    """Test compare-bench.pl exit codes on synthetic cycle regression fixtures."""
+    base_dir = tmp_path / "fixture-base"
+    head_same = tmp_path / "fixture-same"
+    head_reg = tmp_path / "fixture-reg"
+    out_dir = tmp_path / "fixture-out"
+    for d in (base_dir, head_same, head_reg, out_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    base_cycles = {"01-core/normalize_port": {"Ir": 1000, "est_cycles": 1000}}
+    reg_cycles = {"01-core/normalize_port": {"Ir": 1100, "est_cycles": 1100}}
+    (base_dir / "cycles.json").write_text(json.dumps(base_cycles), encoding="utf-8")
+    (head_same / "cycles.json").write_text(json.dumps(base_cycles), encoding="utf-8")
+    (head_reg / "cycles.json").write_text(json.dumps(reg_cycles), encoding="utf-8")
+
+    compare = "./scripts/perf/compare-bench.pl"
+    env = clean_env_for(["nix"])
+
+    # (a) +10% est_cycles with gate=both -> must exit 1
+    proc_reg = subprocess.run(
+        [
+            "nix", "develop", "--command", compare,
+            str(base_dir), str(head_reg),
+            "--gate", "both", "--max-cycles-pct", "3", "--out-dir", str(out_dir),
+        ],
+        cwd=nix_project_dir, env=env, text=True, capture_output=True, check=False,
+    )
+    assert proc_reg.returncode == 1, f"Expected exit 1 on +10% regression, got {proc_reg.returncode}\n{proc_reg.stdout}\n{proc_reg.stderr}"
+    assert "REGRESSION" in (out_dir / "REPORT.md").read_text(encoding="utf-8")
+
+    # (b) identical data with gate=both -> must exit 0
+    run(
+        [
+            "nix", "develop", "--command", compare,
+            str(base_dir), str(head_same),
+            "--gate", "both", "--max-cycles-pct", "3", "--out-dir", str(out_dir),
+        ],
+        cwd=nix_project_dir,
+    )
+
+    # (c) +10% est_cycles with gate=report -> must exit 0
+    run(
+        [
+            "nix", "develop", "--command", compare,
+            str(base_dir), str(head_reg),
+            "--gate", "report", "--max-cycles-pct", "3", "--out-dir", str(out_dir),
+        ],
+        cwd=nix_project_dir,
+    )
 
 
 def apply_simulated_mojo_child(root: Path) -> None:
@@ -413,6 +539,22 @@ def main() -> int:
         assert_distribution_no_starter_gitlab_layout(nostarter_dir)
         print("PASS [render-variant-3-distribution-no-starter-gitlab]")
 
+        # 3b. Variant 4: distribution + include_benchmarks=false + ci_provider=both
+        nobench_dir = tmp_path / "demo-nobench"
+        render_template(
+            TEMPLATE_ROOT,
+            nobench_dir,
+            {
+                "project_type": "distribution",
+                "project_name": "demo-nobench",
+                "module_name": "Demo::NoBench",
+                "include_benchmarks": "false",
+                "ci_provider": "both",
+            },
+        )
+        assert_no_benchmarks_layout(nobench_dir)
+        print("PASS [render-variant-4-no-benchmarks]")
+
         # 4. 2-layer overlay test (template-base + template-perl, zero conflicts)
         layered_dir = tmp_path / "demo-layered"
         if TEMPLATE_BASE_ROOT.is_dir():
@@ -519,6 +661,14 @@ def main() -> int:
                 ],
                 cwd=layered_dir,
             )
+            run(
+                ["nix", "develop", "--command", "./scripts/verify-perl.sh", "--perf"],
+                cwd=layered_dir,
+            )
+            assert (layered_dir / "perf/REPORT.md").is_file()
+            assert (layered_dir / "perf/summary.json").is_file()
+            run_compare_bench_fixtures(layered_dir, tmp_path)
+            print("PASS [compare-bench-fixtures]")
             if (layered_dir / "scripts/verify.sh").is_file():
                 run(
                     ["nix", "develop", "--command", "./scripts/verify.sh"],
@@ -550,7 +700,20 @@ def main() -> int:
                 ["nix", "develop", "--command", "./scripts/verify-perl.sh", "--deep"],
                 cwd=script_dir,
             )
+            run(
+                ["nix", "develop", "--command", "./scripts/verify-perl.sh", "--perf"],
+                cwd=script_dir,
+            )
             print("PASS [gates-variant-2-script]")
+
+            # Real Nix + verify-perl.sh on Variant 4 (include_benchmarks=false)
+            init_git_and_nix(nobench_dir)
+            nobench_perf = run(
+                ["nix", "develop", "--command", "./scripts/verify-perl.sh", "--perf"],
+                cwd=nobench_dir,
+            )
+            assert "benchmarks disabled" in nobench_perf.stdout, nobench_perf.stdout
+            print("PASS [gates-variant-4-no-benchmarks]")
 
             # Real Nix + verify-perl.sh on Variant 3 (distribution + no-starter + gitlab)
             init_git_and_nix(nostarter_dir)
