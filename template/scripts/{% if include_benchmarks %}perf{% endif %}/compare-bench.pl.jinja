@@ -98,7 +98,8 @@ sub load_wall_dir ($dir) {
         return \%cases;
     }
     opendir my $dh, $dir;
-    my @files = sort grep { /\A bench- .+ [.]json \z/msx && -f "$dir/$_" } readdir $dh;
+    my @files =
+        sort grep { /\A bench- .+ [.]json \z/msx && -e "$dir/$_" && !-d "$dir/$_" } readdir $dh;
     closedir $dh;
     for my $name (@files) {
         my $data  = read_json("$dir/$name");
@@ -113,7 +114,7 @@ sub load_wall_dir ($dir) {
 
 sub load_cycles_dir ($dir) {
     my $path = "$dir/cycles.json";
-    if ( !-f $path ) {
+    if ( !-e $path || -d $path ) {
         return {};
     }
     return read_json($path);
@@ -121,12 +122,14 @@ sub load_cycles_dir ($dir) {
 
 sub pct_change ( $base, $head ) {
     if ( !defined $base || $base == 0 ) {
-        return undef;
+        return;
     }
     return ( ( $head - $base ) / $base ) * 100.0;
 }
 
-sub evaluate_cycles ( $base_cycles, $head_cycles, $gate, $max_pct ) {
+sub evaluate_cycles ( $base_cycles, $head_cycles, $cfg ) {
+    my $gate    = $cfg->{gate};
+    my $max_pct = $cfg->{max_pct};
     my @rows;
     my $failed = 0;
     for my $key ( sort keys %{$head_cycles} ) {
@@ -167,7 +170,9 @@ sub evaluate_cycles ( $base_cycles, $head_cycles, $gate, $max_pct ) {
     return ( \@rows, $failed );
 }
 
-sub _classify_wall ( $delta_pct, $p_val, $cliff, $gate, $max_pct ) {
+sub _classify_wall ( $stats, $cfg ) {
+    my ( $delta_pct, $p_val, $cliff ) = @{$stats}{qw(delta_pct p_val cliff)};
+    my ( $gate, $max_pct )            = @{$cfg}{qw(gate max_pct)};
     if ( !defined $delta_pct || $p_val >= $ALPHA_P_VALUE || abs($cliff) < $MIN_CLIFFS_DELTA ) {
         return ( 'ok', 0 );
     }
@@ -183,7 +188,7 @@ sub _classify_wall ( $delta_pct, $p_val, $cliff, $gate, $max_pct ) {
     return ( 'ok', 0 );
 }
 
-sub evaluate_wall ( $base_wall, $head_wall, $gate, $max_pct ) {
+sub evaluate_wall ( $base_wall, $head_wall, $cfg ) {
     my @rows;
     my $failed = 0;
     for my $key ( sort keys %{$head_wall} ) {
@@ -202,7 +207,10 @@ sub evaluate_wall ( $base_wall, $head_wall, $gate, $max_pct ) {
             $delta_pct = pct_change( $b_med, $h_med );
             ( $p_val, $cliff ) = mann_whitney_u( \@b_samp, \@h_samp );
             my $row_fail = 0;
-            ( $verdict, $row_fail ) = _classify_wall( $delta_pct, $p_val, $cliff, $gate, $max_pct );
+            ( $verdict, $row_fail ) = _classify_wall(
+                { delta_pct => $delta_pct, p_val => $p_val, cliff => $cliff },
+                $cfg
+            );
             $failed = 1 if $row_fail;
         }
 
@@ -224,16 +232,17 @@ sub fmt_num ( $v, $fmt = '%.1f' ) {
     return defined $v ? sprintf( $fmt, $v ) : '—';
 }
 
-sub build_markdown ( $gate, $max_cyc, $max_wall, $cyc_rows, $wall_rows, $failed ) {
-    my $status = $failed ? 'FAIL' : 'PASS';
+sub build_markdown ($report) {
+    my $status = $report->{failed} ? 'FAIL' : 'PASS';
     my $md     = "## Perl Performance Report — $status\n\n";
-    $md .= "- Gate: `$gate` (cycles max: `+${max_cyc}%`, wall-time max: `+${max_wall}%`, "
+    $md .= "- Gate: `$report->{gate}` (cycles max: `+$report->{max_cyc}%`, "
+        . "wall-time max: `+$report->{max_wall}%`, "
         . "p < $ALPHA_P_VALUE, |Cliff's δ| >= $MIN_CLIFFS_DELTA)\n\n";
     $md .=
         "| Case | Base est_cycles | Head est_cycles | Δ% | Base med (ns) | Head med (ns) | Δ% | p | δ | Verdict |\n";
     $md .= "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n";
 
-    for my $r ( @{$cyc_rows} ) {
+    for my $r ( @{ $report->{cyc_rows} } ) {
         $md .= sprintf "| `%s` (cycles, Ir=%s) | %s | %s | %s | — | — | — | — | — | %s |\n",
             $r->{key},
             fmt_num( $r->{head_ir},         '%.0f' ),
@@ -242,7 +251,7 @@ sub build_markdown ( $gate, $max_cyc, $max_wall, $cyc_rows, $wall_rows, $failed 
             fmt_num( $r->{delta_pct},       '%+.2f%%' ),
             $r->{verdict};
     }
-    for my $r ( @{$wall_rows} ) {
+    for my $r ( @{ $report->{wall_rows} } ) {
         $md .= sprintf "| `%s` (wall) | — | — | — | %s | %s | %s | %s | %s | %s |\n", $r->{key},
             fmt_num( $r->{base_med_ns},  '%.1f' ),
             fmt_num( $r->{head_med_ns},  '%.1f' ),
@@ -281,8 +290,10 @@ sub main (@argv) {
     my $base_wall = load_wall_dir($base_dir);
     my $head_wall = load_wall_dir($head_dir);
 
-    my ( $cyc_rows,  $cyc_fail )  = evaluate_cycles( $base_cyc, $head_cyc, $gate, $max_cyc );
-    my ( $wall_rows, $wall_fail ) = evaluate_wall( $base_wall, $head_wall, $gate, $max_wall );
+    my ( $cyc_rows, $cyc_fail ) =
+        evaluate_cycles( $base_cyc, $head_cyc, { gate => $gate, max_pct => $max_cyc } );
+    my ( $wall_rows, $wall_fail ) =
+        evaluate_wall( $base_wall, $head_wall, { gate => $gate, max_pct => $max_wall } );
     my $failed = ( $cyc_fail || $wall_fail ) ? 1 : 0;
 
     if ( !-d $out_dir ) {
@@ -301,7 +312,16 @@ sub main (@argv) {
         walltime         => $wall_rows,
     };
     write_text( "$out_dir/summary.json", $encoder->encode($summary) );
-    my $md = build_markdown( $gate, $max_cyc, $max_wall, $cyc_rows, $wall_rows, $failed );
+    my $md = build_markdown(
+        {
+            gate      => $gate,
+            max_cyc   => $max_cyc,
+            max_wall  => $max_wall,
+            cyc_rows  => $cyc_rows,
+            wall_rows => $wall_rows,
+            failed    => $failed,
+        }
+    );
     write_text( "$out_dir/REPORT.md", $md );
     print $md;
 

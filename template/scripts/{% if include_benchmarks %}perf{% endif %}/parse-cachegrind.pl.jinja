@@ -11,16 +11,18 @@ my @REQUIRED_EVENTS = qw(Ir I1mr ILmr Dr D1mr DLmr Dw D1mw DLmw);
 
 sub parse_cachegrind ($path) {
     open my $fh, '<:encoding(UTF-8)', $path;
+    my @lines = <$fh>;
+    close $fh;
+
     my @events;
     my @summary;
-    while ( my $line = <$fh> ) {
+    for my $line (@lines) {
         if ( $line =~ /\A events: \s* (.+?) \s* \z/msx ) {
             @events = split /\s+/msx, $1;
         } elsif ( $line =~ /\A summary: \s* (.+?) \s* \z/msx ) {
             @summary = split /\s+/msx, $1;
         }
     }
-    close $fh;
 
     if ( !@events || !@summary ) {
         croak "Missing events or summary line in $path";
@@ -73,7 +75,7 @@ sub pick_largest (@paths) {
     my $best_path;
     my $best_ir = -1;
     for my $path (@paths) {
-        if ( !-f $path ) {
+        if ( !-e $path || -d $path ) {
             next;
         }
         my $counts = parse_cachegrind($path);

@@ -159,15 +159,16 @@ sub _run_fixed ( $code, $iters ) {
     return $result;
 }
 
-sub _check_equivalence ( $encoder, $case_name, $expected, $value, $variant ) {
-    my $digest = $encoder->encode($value);
-    if ( !defined $expected ) {
+sub _check_equivalence ( $encoder, $ctx ) {
+    my $digest = $encoder->encode( $ctx->{value} );
+    if ( !defined $ctx->{expected} ) {
         return $digest;
     }
-    if ( $digest ne $expected ) {
-        croak "Equivalence check failed for $case_name/$variant: $digest != $expected";
+    if ( $digest ne $ctx->{expected} ) {
+        croak "Equivalence check failed for $ctx->{case}/$ctx->{variant}: "
+            . "$digest != $ctx->{expected}";
     }
-    return $expected;
+    return $ctx->{expected};
 }
 
 sub _write_json ( $encoder, $path, $payload ) {
@@ -191,14 +192,30 @@ sub _run_case ( $case_name, $spec, $opts, $encoder ) {
         if ( defined $opts->{fixed} ) {
             my $val = _run_fixed( $code, $opts->{fixed} );
             if ( $do_check && $opts->{fixed} > 0 ) {
-                $expected = _check_equivalence( $encoder, $case_name, $expected, $val, $vname );
+                $expected = _check_equivalence(
+                    $encoder,
+                    {
+                        case     => $case_name,
+                        expected => $expected,
+                        value    => $val,
+                        variant  => $vname,
+                    }
+                );
             }
             next;
         }
 
         my ( undef, $warm_val ) = _time_batch( $code, 1 );
         if ($do_check) {
-            $expected = _check_equivalence( $encoder, $case_name, $expected, $warm_val, $vname );
+            $expected = _check_equivalence(
+                $encoder,
+                {
+                    case     => $case_name,
+                    expected => $expected,
+                    value    => $warm_val,
+                    variant  => $vname,
+                }
+            );
         }
         my $iters = _calibrate_iters( $code, $opts->{min_time} );
         my @samples;
