@@ -45,6 +45,8 @@
 - `perf_max_regression_pct`: `int` (default `3`)
 - `perf_max_walltime_regression_pct`: `int` (default `10`)
 - `perf_max_startup_modules`: `int` (default `50`)
+- `perf_waiver_min_gain_pct`: `int` (default `5`)
+- `perf_waiver_min_ram_ratio`: `float` (default `1.5`)
 - `include_starter_code`: `bool` (default `true`)
 - `ci_provider`: `both` | `github` | `gitlab` | `none` (default `both`)
 - `binary_cache`: `cachix` | `attic` | `harmonia` | `niks3` | `none` (default `cachix`)
@@ -83,7 +85,8 @@ template-perl/
     │   ├── 10-perl.nix.jinja
     │   └── 15-perl-perf.nix                      (if include_benchmarks)
     ├── bench/                                    (if include_benchmarks)
-    │   ├── lib/Local/Bench.pm.jinja
+    │   ├── records.json.jinja
+    │   ├── lib/Local/{Bench,BenchStats,PerfPolicy}.pm.jinja
     │   └── 01-core.pl.jinja                      (if include_starter_code)
     ├── docs/
     │   └── PERFORMANCE_WORKFLOW.md.jinja         (if include_benchmarks)
@@ -101,6 +104,8 @@ template-perl/
     │       ├── 01-leaks.t.jinja                  (if include_starter_code)
     │       ├── 02-regex-invariants.t.jinja
     │       └── 03-footprint.t.jinja              (if include_starter_code)
+    │   ├── lib/Local/Fuzz.pm.jinja               (if include_benchmarks)
+    │   └── fuzz/00-normalize-port.t.jinja        (if include_benchmarks && include_starter_code)
     ├── policy/
     │   ├── perl.rego.jinja
     │   └── semgrep-perl.yml
@@ -110,12 +115,17 @@ template-perl/
     │   ├── verify-perl.sh.jinja
     │   ├── perf/                                 (if include_benchmarks)
     │   │   ├── ab-compare.sh
+    │   │   ├── check-records.pl.jinja
     │   │   ├── compare-bench.pl.jinja
     │   │   ├── count-cycles.sh
+    │   │   ├── new-function.pl.jinja
+    │   │   ├── new-waiver.pl.jinja
     │   │   ├── parse-cachegrind.pl.jinja
     │   │   ├── profile.sh
+    │   │   ├── record-history.pl.jinja
     │   │   ├── run-bench.sh
-    │   │   └── startup.sh.jinja
+    │   │   ├── startup.sh.jinja
+    │   │   └── verify-waivers.pl.jinja
     │   └── verify.d/{lint,unit,security,deep,perf}/.gitkeep
     ├── .github/                                  (if ci_provider in [github, both])
     │   ├── zizmor.yml

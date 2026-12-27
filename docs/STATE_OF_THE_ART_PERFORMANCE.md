@@ -100,3 +100,9 @@ Many Perl performance optimizations depend on compiler or regex-engine invariant
 ## 8. Latency Measurement and Coordinated Omission
 
 Batch microbenchmarks measure service throughput, not tail latency under arrival bursts. When benchmarking Perl network services (for example Mojolicious, `EV`, or `IO::Async`), record request latency against scheduled send times rather than actual send times so pauses do not mask queued waits (Coordinated Omission). Report `p50`, `p95`, `p99`, and `p99.9` percentiles instead of averages.
+
+## 9. Waivers, Differential Fuzzing, and Trend Records
+
+- **Measured lint waivers:** Non-safety style rules can hurt hot-loop throughput or memory layout. Requiring deterministic Cachegrind cycle ratios, statistically significant wall-time gains, or `Devel::Size` ratios on every CI run prevents permanent unverified exceptions. Safety, security, CERT, and bug-theme policies remain non-waivable, and `--security` always runs `perlcritic --force`.
+- **Differential property fuzzing:** Pure Perl has no standard coverage-guided fuzzer like libFuzzer or AFL++. Seeded differential testing (`Local::Fuzz`) compares every waived function (and parsers on untrusted input) against a lint-clean reference across a fixed edge corpus and thousands of randomized inputs (`10,000` per PR, `100,000` on scheduled CI).
+- **Default-branch trend history:** Same-job A/B checks catch single-PR spikes but miss slow multi-PR drift. Appending `flake.lock`-keyed records to a cached `perf/history.jsonl` surfaces drift over the last 20 default-branch runs without committing generated artifacts.

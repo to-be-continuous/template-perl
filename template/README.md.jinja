@@ -13,11 +13,11 @@ nix develop --command ./scripts/verify-perl.sh --unit
 
 ## Quality Gates
 
-- `./scripts/verify-perl.sh --lint` — Nix/Shell/YAML/CI checks, `perltidy` (`nix fmt -- --fail-on-change`), `perl -Ilib -wc`, `perlcritic`,{% if project_type == 'distribution' %} `podchecker`,{% endif %} author `xt/` tests, and `scripts/verify.d/lint/*.sh`.
+- `./scripts/verify-perl.sh --lint` — Nix/Shell/YAML/CI checks, `perltidy` (`nix fmt -- --fail-on-change`), `perl -Ilib -wc`, `perlcritic`,{% if project_type == 'distribution' %} `podchecker`,{% endif %} author `xt/` tests,{% if include_benchmarks %} `bench/records.json` & waiver checks (`scripts/perf/check-records.pl`),{% endif %} and `scripts/verify.d/lint/*.sh`.
 - `./scripts/verify-perl.sh --unit` — `yath test -Ilib -q` (`Test2::V0`, `Type::Tiny` contract checks, seeded property tests) and `scripts/verify.d/unit/*.sh`.
-- `./scripts/verify-perl.sh --security` — `perlcritic --theme security --severity 5`, Semgrep (`policy/semgrep-*.yml`), `cpan-audit deps .`, CycloneDX SBOM, Conftest OPA (`policy/*.rego`), Trivy CVE/secret scan (SARIF), and `scripts/verify.d/security/*.sh`.
-- `./scripts/verify-perl.sh --deep` — `Devel::Cover` statement (`>= {{ min_coverage_stmt }}%`) and branch (`>= {{ min_coverage_branch }}%`) enforcement via `scripts/check-coverage.pl`, `Perl::MinimumVersion` check, and `scripts/verify.d/deep/*.sh`.
+- `./scripts/verify-perl.sh --security` — `perlcritic --force --theme security --severity 5`, Semgrep (`policy/semgrep-*.yml`), `cpan-audit deps .`, CycloneDX SBOM, Conftest OPA (`policy/*.rego`), Trivy CVE/secret scan (SARIF), and `scripts/verify.d/security/*.sh`.
+- `./scripts/verify-perl.sh --deep` — `Devel::Cover` statement (`>= {{ min_coverage_stmt }}%`) and branch (`>= {{ min_coverage_branch }}%`) enforcement via `scripts/check-coverage.pl`, `Perl::MinimumVersion` check,{% if include_benchmarks %} differential fuzzing (`xt/fuzz/`, `10000` iterations, `100000` on scheduled CI),{% endif %} and `scripts/verify.d/deep/*.sh`.
 {%- if include_benchmarks %}
-- `./scripts/verify-perl.sh --perf` — `xt/perf/` invariants (leaks, regex bytecode, `%INC` and `Devel::Size` budgets), `hyperfine` startup timing, and same-job A/B comparison of Cachegrind estimated cycles (`<= +{{ perf_max_regression_pct }}%`) and statistically significant wall time (`<= +{{ perf_max_walltime_regression_pct }}%`). See `docs/PERFORMANCE_WORKFLOW.md`.
+- `./scripts/verify-perl.sh --perf` — `xt/perf/` invariants (leaks, regex bytecode, `%INC` and `Devel::Size` budgets), `hyperfine` startup timing, same-job A/B comparison of Cachegrind estimated cycles (`<= +{{ perf_max_regression_pct }}%`) and statistically significant wall time (`<= +{{ perf_max_walltime_regression_pct }}%`), waiver re-verification (`scripts/perf/verify-waivers.pl`), and trend history (`scripts/perf/record-history.pl`). See `docs/PERFORMANCE_WORKFLOW.md`.
 {%- endif %}
 - `./scripts/verify-perl.sh --all` — Run every static, unit, security, and deep gate in order (run `--perf` separately).
